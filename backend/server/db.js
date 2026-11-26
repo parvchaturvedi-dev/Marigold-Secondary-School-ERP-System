@@ -148,6 +148,23 @@ export const connectPostgres = async () => {
         completed_at TIMESTAMPTZ NOT NULL DEFAULT now()
       );
 
+      CREATE TABLE IF NOT EXISTS public.web_results (
+        id UUID PRIMARY KEY,
+        academic_session TEXT NOT NULL CHECK (length(trim(academic_session)) BETWEEN 1 AND 32),
+        class_name TEXT NOT NULL CHECK (class_name IN ('Class 5', 'Class 8', 'Class 10')),
+        student_name TEXT NOT NULL CHECK (length(trim(student_name)) BETWEEN 1 AND 120),
+        photo_data_url TEXT NOT NULL CHECK (length(photo_data_url) <= 2800000),
+        percentage NUMERIC(5, 2) NOT NULL CHECK (percentage >= 0 AND percentage <= 100),
+        records_verified BOOLEAN NOT NULL DEFAULT FALSE,
+        guardian_consent BOOLEAN NOT NULL DEFAULT FALSE,
+        created_by_username TEXT NOT NULL,
+        updated_by_username TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS web_results_session_class_idx
+      ON public.web_results (academic_session, class_name, student_name);
+
       CREATE TABLE IF NOT EXISTS public.session_archives (
         id UUID PRIMARY KEY,
         source_session TEXT NOT NULL,

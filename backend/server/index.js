@@ -22,6 +22,7 @@ import gmailRoutes from './routes/gmail.js';
 import whatsappIntegrationRoutes from './routes/whatsappIntegration.js';
 import whatsappRoutes from './routes/whatsapp.js';
 import inventoryRoutes from './routes/inventory.js';
+import webResultsRoutes, { publicWebResultsRouter } from './routes/webResults.js';
 import leaveRequestRoutes from './routes/leaveRequests.js';
 import meetingRoutes from './routes/meetings.js';
 import moduleStateRoutes from './routes/moduleState.js';
@@ -158,6 +159,7 @@ app.get('/api/health', (_request, response) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/public/web-results', publicWebResultsRouter);
 // Media URLs are consumed by <img src> / <Image uri>, which cannot send a
 // Bearer header — they authenticate with a per-asset signed token instead, so
 // they must be mounted ahead of the global guard.
@@ -214,6 +216,7 @@ app.use('/api/inventory', inventoryRoutes);
 app.use('/api/leave-requests', leaveRequestRoutes);
 app.use('/api/meetings', meetingRoutes);
 app.use('/api/module-state', moduleStateRoutes);
+app.use('/api/web-results', webResultsRoutes);
 app.use('/api/notices', noticeRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/payroll', payrollRoutes);

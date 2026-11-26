@@ -120,6 +120,7 @@ const Sidebar = ({ currentActive, onPageChange, role = 'admin', session }) => {
     },
     { name: 'Documents Management', icon: FileText },
     { name: 'Events', icon: PartyPopper },
+    { name: 'Web Result', icon: Award },
     {
       name: 'Examination Desk',
       icon: GraduationCap,
@@ -234,6 +235,7 @@ const Sidebar = ({ currentActive, onPageChange, role = 'admin', session }) => {
     { name: 'Paathshala History', icon: History },
     { name: 'Documents Management', icon: FileText },
     { name: 'Events', icon: PartyPopper },
+    { name: 'Web Result', icon: Award },
     {
       name: 'Examination Desk',
       icon: GraduationCap,
