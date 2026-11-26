@@ -85,6 +85,43 @@ const publicResultColumns = `
   percentage
 `;
 
+const ensureAcademicSessions = async (queryable, currentSession) => {
+  const discovered = await queryable.query(
+    `SELECT DISTINCT academic_session AS session_name
+     FROM public.web_results
+     UNION
+     SELECT $1::text AS session_name
+     WHERE $1::text <> ''
+     ORDER BY session_name DESC`,
+    [currentSession]
+  );
+
+  for (const { session_name: sessionName } of discovered.rows) {
+    await queryable.query(
+      `INSERT INTO public.web_result_sessions (
+         session_name, display_order, created_by_username
+       )
+       SELECT $1, COALESCE(MAX(display_order), -1) + 1, 'system'
+       FROM public.web_result_sessions
+       ON CONFLICT (session_name) DO NOTHING`,
+      [sessionName]
+    );
+  }
+};
+
+const getOrderedSessions = async (queryable, currentSession) => {
+  await ensureAcademicSessions(queryable, currentSession);
+  const result = await queryable.query(
+    `SELECT session_name
+     FROM public.web_result_sessions
+     ORDER BY display_order, session_name DESC`
+  );
+  const sessions = result.rows.map((row) => row.session_name);
+  return currentSession
+    ? [currentSession, ...sessions.filter((name) => name !== currentSession)]
+    : sessions;
+};
+
 router.get('/', requireRole('admin', 'clerk'), async (request, response, next) => {
   const requestedSession = request.query.session;
   const requestedClass = request.query.className;
@@ -105,33 +142,125 @@ router.get('/', requireRole('admin', 'clerk'), async (request, response, next) =
       'SELECT current_session_name FROM public.desktop_session_state WHERE id = 1'
     );
     const currentSession = current.rows[0]?.current_session_name || '';
+    const sessions = await getOrderedSessions(pool, currentSession);
     const selectedSession =
       requestedSession === 'all' ? null : requestedSession || currentSession;
-    const [sessions, results] = await Promise.all([
-      pool.query(
-        'SELECT DISTINCT academic_session FROM public.web_results ORDER BY academic_session DESC'
-      ),
-      pool.query(
-        `SELECT * FROM public.web_results
-         WHERE ($1::text IS NULL OR academic_session = $1)
-           AND ($2::text IS NULL OR class_name = $2)
-         ORDER BY class_name, student_name`,
-        [
-          selectedSession,
-          requestedClass || null,
-        ]
-      ),
-    ]);
+    const results = await pool.query(
+      `SELECT * FROM public.web_results
+       WHERE ($1::text IS NULL OR academic_session = $1)
+         AND ($2::text IS NULL OR class_name = $2)
+       ORDER BY class_name, student_name`,
+      [selectedSession, requestedClass || null]
+    );
 
     response.set('Cache-Control', 'no-store');
     response.json({
       currentSession,
       selectedSession: selectedSession || '',
-      sessions: sessions.rows.map((row) => row.academic_session),
+      sessions,
       results: results.rows.map(toStaffResult),
     });
   } catch (error) {
     next(error);
+  }
+});
+
+router.post('/sessions', requireRole('admin', 'clerk'), async (request, response, next) => {
+  const sessionName = String(request.body?.sessionName || '').trim();
+  if (!sessionName || sessionName.length > 32) {
+    response.status(400).json({ message: 'Enter a session name between 1 and 32 characters.' });
+    return;
+  }
+
+  const client = await getPostgresPool().connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('LOCK TABLE public.web_result_sessions IN EXCLUSIVE MODE');
+    const current = await client.query(
+      'SELECT current_session_name FROM public.desktop_session_state WHERE id = 1'
+    );
+    await ensureAcademicSessions(client, current.rows[0]?.current_session_name || '');
+    const created = await client.query(
+      `INSERT INTO public.web_result_sessions (
+         session_name, display_order, created_by_username
+       )
+       SELECT $1, COALESCE(MAX(display_order), -1) + 1, $2
+       FROM public.web_result_sessions
+       ON CONFLICT (session_name) DO NOTHING
+       RETURNING session_name`,
+      [sessionName, request.auth.username]
+    );
+    if (!created.rows[0]) {
+      await client.query('ROLLBACK');
+      response.status(409).json({ message: 'That academic session already exists.' });
+      return;
+    }
+    await client.query('COMMIT');
+
+    const currentSession = current.rows[0]?.current_session_name || '';
+    response.status(201).json({
+      sessionName,
+      sessions: await getOrderedSessions(getPostgresPool(), currentSession),
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+router.put('/sessions/order', requireRole('admin', 'clerk'), async (request, response, next) => {
+  const orderedSessions = request.body?.sessions;
+  if (
+    !Array.isArray(orderedSessions) ||
+    orderedSessions.some((name) => typeof name !== 'string' || !name.trim() || name.length > 32) ||
+    new Set(orderedSessions).size !== orderedSessions.length
+  ) {
+    response.status(400).json({ message: 'Provide each academic session exactly once.' });
+    return;
+  }
+
+  const client = await getPostgresPool().connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('LOCK TABLE public.web_result_sessions IN EXCLUSIVE MODE');
+    const current = await client.query(
+      'SELECT current_session_name FROM public.desktop_session_state WHERE id = 1'
+    );
+    const currentSession = current.rows[0]?.current_session_name || '';
+    await ensureAcademicSessions(client, currentSession);
+    const stored = await client.query(
+      'SELECT session_name FROM public.web_result_sessions ORDER BY display_order, session_name DESC'
+    );
+    const storedSessions = stored.rows.map((row) => row.session_name);
+    const requestedSessionSet = new Set(orderedSessions);
+    const hasExactSessionSet =
+      storedSessions.length === orderedSessions.length &&
+      storedSessions.every((name) => requestedSessionSet.has(name));
+    if (!hasExactSessionSet || (currentSession && orderedSessions[0] !== currentSession)) {
+      await client.query('ROLLBACK');
+      response.status(409).json({
+        message: 'Session order changed. Refresh the list and try again.',
+      });
+      return;
+    }
+
+    for (const [index, name] of orderedSessions.entries()) {
+      await client.query(
+        `UPDATE public.web_result_sessions
+         SET display_order = $2, updated_at = now()
+         WHERE session_name = $1`,
+        [name, index]
+      );
+    }
+    await client.query('COMMIT');
+    response.json({ sessions: orderedSessions });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
   }
 });
 
@@ -250,6 +379,7 @@ publicRouter.get('/', async (request, response, next) => {
       'SELECT current_session_name FROM public.desktop_session_state WHERE id = 1'
     );
     const currentSession = current.rows[0]?.current_session_name || '';
+    await ensureAcademicSessions(pool, currentSession);
     const sessionName = (requestedSession || currentSession).trim();
     if (!sessionName || sessionName.length > 32) {
       response.status(400).json({ message: 'Invalid academic session.' });
@@ -257,10 +387,13 @@ publicRouter.get('/', async (request, response, next) => {
     }
     const [sessions, results] = await Promise.all([
       pool.query(
-        `SELECT DISTINCT academic_session
-         FROM public.web_results
-         WHERE records_verified = TRUE AND guardian_consent = TRUE
-         ORDER BY academic_session DESC`
+        `SELECT DISTINCT result.academic_session,
+           session.display_order
+         FROM public.web_results AS result
+         LEFT JOIN public.web_result_sessions AS session
+           ON session.session_name = result.academic_session
+         WHERE result.records_verified = TRUE AND result.guardian_consent = TRUE
+         ORDER BY session.display_order NULLS LAST, result.academic_session DESC`
       ),
       pool.query(
         `SELECT ${publicResultColumns}
@@ -278,9 +411,12 @@ publicRouter.get('/', async (request, response, next) => {
     response.json({
       currentSession,
       selectedSession: sessionName,
-      sessions: Array.from(
-        new Set([currentSession, ...sessions.rows.map((row) => row.academic_session)])
-      ).filter(Boolean),
+      sessions: [
+        ...(currentSession ? [currentSession] : []),
+        ...sessions.rows
+          .map((row) => row.academic_session)
+          .filter((name) => name !== currentSession),
+      ],
       results: results.rows.map((row) => ({
         ...row,
         photoUrl: `/api/public/web-results/${row.id}/photo`,

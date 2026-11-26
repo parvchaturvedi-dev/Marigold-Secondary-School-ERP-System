@@ -165,6 +165,16 @@ export const connectPostgres = async () => {
       CREATE INDEX IF NOT EXISTS web_results_session_class_idx
       ON public.web_results (academic_session, class_name, student_name);
 
+      CREATE TABLE IF NOT EXISTS public.web_result_sessions (
+        session_name TEXT PRIMARY KEY CHECK (length(trim(session_name)) BETWEEN 1 AND 32),
+        display_order INTEGER NOT NULL CHECK (display_order >= 0),
+        created_by_username TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS web_result_sessions_order_idx
+      ON public.web_result_sessions (display_order, session_name);
+
       CREATE TABLE IF NOT EXISTS public.session_archives (
         id UUID PRIMARY KEY,
         source_session TEXT NOT NULL,

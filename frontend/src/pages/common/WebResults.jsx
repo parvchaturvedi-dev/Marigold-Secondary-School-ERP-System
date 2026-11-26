@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  CalendarPlus,
   CheckCircle2,
   ImagePlus,
   LoaderCircle,
@@ -7,6 +10,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Save,
   Trash2,
   Upload,
   X,
@@ -64,6 +68,8 @@ const WebResults = ({ role, session }) => {
   const fileInput = useRef(null);
   const [results, setResults] = useState([]);
   const [sessions, setSessions] = useState([]);
+  const [sessionOrder, setSessionOrder] = useState([]);
+  const [newSessionName, setNewSessionName] = useState('');
   const [currentSession, setCurrentSession] = useState('');
   const [filterSession, setFilterSession] = useState('');
   const [filterClass, setFilterClass] = useState('');
@@ -71,6 +77,7 @@ const WebResults = ({ role, session }) => {
   const [form, setForm] = useState(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [sessionBusy, setSessionBusy] = useState(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
 
@@ -83,6 +90,7 @@ const WebResults = ({ role, session }) => {
     const data = await apiFetch(`/web-results${suffix}`);
     setResults(data.results);
     setSessions(data.sessions);
+    setSessionOrder(data.sessions);
     setCurrentSession(data.currentSession);
     setFilterSession(data.selectedSession ?? data.currentSession);
     setForm((current) => ({
@@ -98,6 +106,7 @@ const WebResults = ({ role, session }) => {
         if (!active) return;
         setResults(data.results);
         setSessions(data.sessions);
+        setSessionOrder(data.sessions);
         setCurrentSession(data.currentSession);
         setFilterSession(data.currentSession);
         setForm((current) => ({
@@ -225,6 +234,74 @@ const WebResults = ({ role, session }) => {
     }
   };
 
+  const handleCreateSession = async (event) => {
+    event.preventDefault();
+    const sessionName = newSessionName.trim();
+    if (!sessionName) {
+      setError('Enter an academic session name.');
+      return;
+    }
+
+    setError('');
+    setFeedback('');
+    setSessionBusy(true);
+    try {
+      await apiFetch('/web-results/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionName }),
+      });
+      setNewSessionName('');
+      await refresh(sessionName);
+      setForm((current) => ({ ...current, academicSession: sessionName }));
+      setFeedback(`Session ${sessionName} created. You can now add results to it.`);
+    } catch (createError) {
+      setError(createError.message || 'Unable to create the academic session.');
+    } finally {
+      setSessionBusy(false);
+    }
+  };
+
+  const moveSession = (index, direction) => {
+    const targetIndex = index + direction;
+    if (
+      targetIndex < 0 ||
+      targetIndex >= sessionOrder.length ||
+      (sessionOrder[0] === currentSession && targetIndex === 0)
+    ) {
+      return;
+    }
+    setSessionOrder((current) => {
+      const reordered = [...current];
+      [reordered[index], reordered[targetIndex]] = [reordered[targetIndex], reordered[index]];
+      return reordered;
+    });
+  };
+
+  const orderHasChanged =
+    sessionOrder.length !== sessions.length ||
+    sessionOrder.some((name, index) => name !== sessions[index]);
+
+  const saveSessionOrder = async () => {
+    setError('');
+    setFeedback('');
+    setSessionBusy(true);
+    try {
+      const result = await apiFetch('/web-results/sessions/order', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessions: sessionOrder }),
+      });
+      setSessions(result.sessions);
+      setSessionOrder(result.sessions);
+      setFeedback('Website session display order saved.');
+    } catch (saveError) {
+      setError(saveError.message || 'Unable to save session display order.');
+    } finally {
+      setSessionBusy(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-7xl space-y-6 pb-10 font-sans text-slate-900">
       <header className="glass-card rounded-3xl p-6 sm:p-8">
@@ -235,8 +312,8 @@ const WebResults = ({ role, session }) => {
             </p>
             <h1 className="mt-2 text-2xl font-black sm:text-3xl">Web Result Management</h1>
             <p className="mt-2 max-w-2xl text-sm font-semibold leading-relaxed text-slate-600">
-              Add and maintain verified board-result cards for Classes 5, 8 and 10.
-              Entries can be assigned to any academic session and edited later.
+              Create academic sessions, set their website display order, and maintain
+              verified board-result cards for Classes 5, 8 and 10.
             </p>
           </div>
           <div className="rounded-2xl border border-indigo-100 bg-white/80 px-5 py-4">
@@ -266,6 +343,86 @@ const WebResults = ({ role, session }) => {
         </div>
       )}
 
+      <section className="glass-card rounded-3xl p-5 sm:p-7">
+        <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+          <div className="max-w-md">
+            <p className="text-[10px] font-black uppercase tracking-widest text-indigo-600">
+              Academic session preferences
+            </p>
+            <h2 className="mt-1 text-xl font-black">Create & order sessions</h2>
+            <p className="mt-2 text-xs font-semibold leading-relaxed text-slate-600">
+              Move sessions to set their website order. The current academic
+              session remains pinned at the top.
+            </p>
+          </div>
+          <form onSubmit={handleCreateSession} className="flex w-full max-w-xl flex-col gap-2 sm:flex-row">
+            <input
+              required
+              maxLength={32}
+              value={newSessionName}
+              onChange={(event) => setNewSessionName(event.target.value)}
+              placeholder="New session, e.g. 2027-28"
+              className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100"
+            />
+            <button
+              type="submit"
+              disabled={sessionBusy || !newSessionName.trim()}
+              className="btn-primary inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-xs font-black disabled:opacity-50"
+            >
+              {sessionBusy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <CalendarPlus className="h-4 w-4" />}
+              Create session
+            </button>
+          </form>
+        </div>
+
+        <ol className="mt-6 space-y-2">
+          {sessionOrder.map((name, index) => {
+            const isCurrent = name === currentSession;
+            const isPinned = sessionOrder[0] === currentSession;
+            const canMoveUp = index > 0 && !(isPinned && index === 1);
+            const canMoveDown = index < sessionOrder.length - 1 && !(isPinned && index === 0);
+            return (
+              <li key={name} className="flex items-center gap-3 rounded-xl border border-slate-200 bg-white/70 px-4 py-3">
+                <span className="w-7 text-center text-xs font-black text-slate-400">{index + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-black text-slate-800">{name}</p>
+                  {isCurrent && <p className="mt-0.5 text-[9px] font-black uppercase tracking-wider text-indigo-700">Current · pinned first</p>}
+                </div>
+                <button
+                  type="button"
+                  disabled={!canMoveUp || sessionBusy}
+                  onClick={() => moveSession(index, -1)}
+                  aria-label={`Move ${name} earlier`}
+                  className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!canMoveDown || sessionBusy}
+                  onClick={() => moveSession(index, 1)}
+                  aria-label={`Move ${name} later`}
+                  className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-30"
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+        <div className="mt-4 flex justify-end">
+          <button
+            type="button"
+            onClick={saveSessionOrder}
+            disabled={!orderHasChanged || sessionBusy}
+            className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-3 text-xs font-black disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {sessionBusy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            Save display order
+          </button>
+        </div>
+      </section>
+
       <section id="web-result-editor" className="glass-card rounded-3xl p-5 sm:p-7">
         <div className="mb-6 flex items-center justify-between gap-4">
           <div>
@@ -287,21 +444,16 @@ const WebResults = ({ role, session }) => {
           <div className="grid content-start gap-4 sm:grid-cols-2">
             <label className="space-y-1.5">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Academic session</span>
-              <input
-                list="web-result-sessions"
+              <select
                 required
-                maxLength={32}
+                disabled={!sessions.length}
                 value={form.academicSession}
-                onChange={(event) => setForm({ ...form, academicSession: event.target.value })}
-                placeholder="e.g. 2026-27"
+                onChange={(event) => setForm((current) => ({ ...current, academicSession: event.target.value }))}
                 className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-bold outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100"
-              />
-              <datalist id="web-result-sessions">
-                {[currentSession, ...sessions].filter(Boolean).map((name) => (
-                  <option value={name} key={name} />
-                ))}
-              </datalist>
-              <span className="block text-[10px] font-semibold text-slate-500">Choose an existing session or type a new one.</span>
+              >
+                {sessions.map((name) => <option key={name}>{name}</option>)}
+              </select>
+              <span className="block text-[10px] font-semibold text-slate-500">Create a new session above before assigning a result to it.</span>
             </label>
 
             <label className="space-y-1.5">
