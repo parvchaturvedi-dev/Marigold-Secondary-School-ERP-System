@@ -82,6 +82,7 @@ const normaliseStaff = (list, fallbackRole) =>
       if (!id && !name) return null;
       return {
         entityId: String(id),
+        attendanceEntityId: String(entry.username || id),
         displayName: name,
         role: entry.role || fallbackRole,
         designation: String(entry.designation || entry.role || fallbackRole).trim(),
@@ -213,7 +214,7 @@ const StaffReportView = ({ staff, onBack }) => {
     let active = true;
     setState({ isLoading: true, error: '', report: null });
     setSelectedMonth(null);
-    fetchStaffReport({ entityId: staff.entityId })
+    fetchStaffReport({ entityId: staff.attendanceEntityId || staff.entityId })
       .then((report) => {
         if (!active) return;
         setState({ isLoading: false, error: '', report });
