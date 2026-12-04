@@ -145,7 +145,7 @@ const Settings = ({ onLogout } = {}) => {
       </div>
 
       <div className="mb-6">
-        <CloudSessionManager canEditCurrentSession canDeleteArchives />
+        <CloudSessionManager canEditCurrentSession canDeleteArchives canRevertRollover />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

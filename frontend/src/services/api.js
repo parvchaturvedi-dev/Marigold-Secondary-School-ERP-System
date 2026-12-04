@@ -98,7 +98,11 @@ api.interceptors.request.use(async (config) => {
 
     if (
       String(config.method || 'get').toLowerCase() === 'get' &&
-      ['/api/desktop-sessions/current-session', '/api/desktop-sessions/rollover-preview'].includes(pathname)
+      [
+        '/api/desktop-sessions/current-session',
+        '/api/desktop-sessions/rollover-preview',
+        '/api/desktop-sessions/rollover/revert-status',
+      ].includes(pathname)
     ) {
       return config;
     }

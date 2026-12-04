@@ -8,7 +8,11 @@ window.fetch = async (input, init) => {
     if (
       requestUrl.pathname.startsWith('/api/') &&
       !requestUrl.pathname.startsWith('/api/auth/') &&
-      !['/api/desktop-sessions/current-session', '/api/desktop-sessions/rollover-preview'].includes(requestUrl.pathname)
+      ![
+        '/api/desktop-sessions/current-session',
+        '/api/desktop-sessions/rollover-preview',
+        '/api/desktop-sessions/rollover/revert-status',
+      ].includes(requestUrl.pathname)
     ) {
       throw new Error(
         `This online feature is disabled in local session “${activeSession.name}”. Switch to the current session first.`

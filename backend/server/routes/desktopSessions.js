@@ -9,6 +9,7 @@ import {
   ROLLOVER_CLEARED_MODEL_NAMES,
   sanitizeRolloverSnapshot,
 } from '../utils/sessionRolloverData.js';
+import { validateRolloverUndo } from '../utils/sessionRolloverUndo.js';
 
 const router = express.Router();
 const INITIAL_SESSION = '2026-27';
@@ -146,6 +147,76 @@ const makeSnapshot = async (queryable, sessionName) => {
   };
 };
 
+const getRolloverUndoTableNames = () => [
+  ...new Set([
+    ...mongoose
+      .modelNames()
+      .filter((name) => !EXCLUDED_ARCHIVE_MODELS.has(name))
+      .map((name) => mongoose.model(name).collection.collectionName),
+    'cloudinary_assets',
+    'session_archives',
+    'desktop_session_state',
+  ]),
+];
+
+const getRolloverLockTables = () => [
+  ...getRolloverUndoTableNames().map(safeIdentifier),
+  safeIdentifier('desktop_session_rollback'),
+  safeIdentifier('desktop_session_rollovers'),
+];
+
+const readRawTableRows = async (queryable, tableName, orderBy = 'id') => {
+  const result = await queryable.query(
+    `SELECT to_jsonb(snapshot_row) AS data
+     FROM public.${safeIdentifier(tableName)} AS snapshot_row
+     ORDER BY ${safeIdentifier(orderBy)}`
+  );
+  return result.rows.map((row) => row.data);
+};
+
+const makeRolloverUndoSnapshot = async (queryable, sessionName) => {
+  const tables = {};
+  for (const tableName of getRolloverUndoTableNames()) {
+    tables[tableName] = await readRawTableRows(
+      queryable,
+      tableName,
+      tableName === 'cloudinary_assets' ? 'asset_id' : 'id'
+    );
+  }
+
+  const snapshot = { schemaVersion: 1, sessionName, tables };
+  return {
+    snapshot,
+    sha256: createHash('sha256').update(JSON.stringify(snapshot)).digest('hex'),
+  };
+};
+
+const replaceRawTableRows = async (client, tableName, rows) => {
+  if (!Array.isArray(rows)) {
+    throw new Error(`Rollover undo snapshot is missing table ${tableName}.`);
+  }
+
+  const table = safeIdentifier(tableName);
+  await client.query(`DELETE FROM public.${table}`);
+  if (!rows.length) return;
+
+  await client.query(
+    `INSERT INTO public.${table}
+     SELECT * FROM jsonb_populate_recordset(NULL::public.${table}, $1::jsonb)`,
+    [JSON.stringify(rows)]
+  );
+};
+
+const restoreRolloverUndoSnapshot = async (client, snapshot) => {
+  if (snapshot?.schemaVersion !== 1 || !snapshot.tables) {
+    throw new Error('The saved rollover undo snapshot is invalid.');
+  }
+
+  for (const tableName of getRolloverUndoTableNames()) {
+    await replaceRawTableRows(client, tableName, snapshot.tables[tableName]);
+  }
+};
+
 const getModuleState = async (client, namespace, lock = false) => {
   const model = mongoose.model('ModuleState');
   const result = await client.query(
@@ -271,7 +342,7 @@ router.get('/storage-usage', requireRole('admin', 'clerk'), async (_request, res
         .map((name) => mongoose.model(name).collection.collectionName),
       'cloudinary_assets',
     ];
-    const [databaseResult, liveResult, archiveResult] = await Promise.all([
+    const [databaseResult, liveResult, archiveResult, undoResult] = await Promise.all([
       pool.query('SELECT pg_database_size(current_database())::bigint AS database_bytes'),
       pool.query(
         `SELECT COALESCE(SUM(pg_total_relation_size(to_regclass(format('public.%I', table_name)))), 0)::bigint
@@ -284,6 +355,11 @@ router.get('/storage-usage', requireRole('admin', 'clerk'), async (_request, res
          FROM public.session_archives
          ORDER BY created_at DESC`
       ),
+      pool.query(
+        `SELECT octet_length(snapshot_gzip)::bigint AS bytes
+         FROM public.desktop_session_rollback
+         WHERE id = 1`
+      ),
     ]);
 
     response.json({
@@ -291,6 +367,7 @@ router.get('/storage-usage', requireRole('admin', 'clerk'), async (_request, res
       databaseBytes: Number(databaseResult.rows[0]?.database_bytes || 0),
       currentSessionBytes: Number(liveResult.rows[0]?.live_session_bytes || 0),
       currentSessionIsEstimate: true,
+      rolloverUndoBytes: Number(undoResult.rows[0]?.bytes || 0),
       archives: archiveResult.rows.map((archive) => ({
         ...archive,
         compressed_bytes: Number(archive.compressed_bytes || 0),
@@ -406,6 +483,109 @@ router.get('/rollover-preview', requireRole('admin', 'clerk'), async (_request, 
   }
 });
 
+router.get('/rollover/revert-status', requireRole('admin', 'clerk'), async (_request, response, next) => {
+  try {
+    const pool = getPostgresPool();
+    const result = await pool.query(
+      `SELECT archive_id, source_session, target_session, created_at
+       FROM public.desktop_session_rollback
+       WHERE id = 1`
+    );
+    if (!result.rows[0]) {
+      response.json({ available: false });
+      return;
+    }
+
+    const current = await currentSession(pool);
+    const undo = result.rows[0];
+    response.json({
+      available: current === undo.target_session,
+      archiveId: undo.archive_id,
+      sourceSession: undo.source_session,
+      targetSession: undo.target_session,
+      createdAt: undo.created_at,
+      currentSession: current,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/rollover/revert', requireRole('admin', 'clerk'), async (request, response, next) => {
+  const archiveId = String(request.body?.archiveId || '');
+  if (!/^[0-9a-f-]{36}$/i.test(archiveId)) {
+    response.status(400).json({ message: 'The rollover identifier is invalid.' });
+    return;
+  }
+
+  const client = await getPostgresPool().connect();
+  try {
+    await client.query('BEGIN');
+    const current = await currentSession(client, true);
+    const rollbackResult = await client.query(
+      `SELECT archive_id, source_session, target_session, snapshot_sha256,
+              snapshot_gzip, post_rollover_sha256
+       FROM public.desktop_session_rollback
+       WHERE id = 1
+       FOR UPDATE`
+    );
+    const undo = rollbackResult.rows[0];
+    if (!undo || undo.archive_id !== archiveId) {
+      await client.query('ROLLBACK');
+      response.status(409).json({ message: 'There is no matching recent rollover available to revert.' });
+      return;
+    }
+
+    const lockTables = getRolloverLockTables();
+    await client.query(
+      `LOCK TABLE ${lockTables.map((table) => `public.${table}`).join(', ')} IN SHARE ROW EXCLUSIVE MODE`
+    );
+
+    const validation = validateRolloverUndo({
+      currentSession: current,
+      targetSession: undo.target_session,
+      expectedSha256: undo.post_rollover_sha256,
+      actualSha256: (await makeRolloverUndoSnapshot(client, current)).sha256,
+    });
+    if (!validation.allowed) {
+      await client.query('ROLLBACK');
+      response.status(409).json({ message: validation.message });
+      return;
+    }
+
+    const snapshotText = gunzipSync(undo.snapshot_gzip).toString('utf8');
+    const snapshotHash = createHash('sha256').update(snapshotText).digest('hex');
+    if (snapshotHash !== undo.snapshot_sha256) {
+      throw new Error('The saved rollover undo snapshot failed its integrity check.');
+    }
+    const snapshot = JSON.parse(snapshotText);
+    if (snapshot.sessionName !== undo.source_session) {
+      throw new Error('The saved rollover undo snapshot does not match its source session.');
+    }
+
+    await restoreRolloverUndoSnapshot(client, snapshot);
+    await client.query(
+      `UPDATE public.desktop_session_rollovers
+       SET reverted_at = now()
+       WHERE archive_id = $1`,
+      [archiveId]
+    );
+    await client.query('DELETE FROM public.desktop_session_rollback WHERE id = 1');
+    await client.query('COMMIT');
+
+    response.json({
+      reverted: true,
+      previousSession: undo.target_session,
+      currentSession: undo.source_session,
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
 router.post('/rollover', requireRole('admin', 'clerk'), async (request, response, next) => {
   const { sourceSession, targetSession: rawTarget, snapshotSha256, archiveId } = request.body || {};
   const targetSession = String(rawTarget || '').trim();
@@ -424,12 +604,19 @@ router.post('/rollover', requireRole('admin', 'clerk'), async (request, response
     await client.query('BEGIN');
     const source = await currentSession(client, true);
     const prior = await client.query(
-      `SELECT source_session, target_session, result
+      `SELECT source_session, target_session, result, reverted_at
        FROM public.desktop_session_rollovers
        WHERE archive_id = $1`,
       [archiveId]
     );
     if (prior.rows[0]) {
+      if (prior.rows[0].reverted_at) {
+        await client.query('ROLLBACK');
+        response.status(409).json({
+          message: 'This backup identifier was already reverted. Create a fresh backup before starting another rollover.',
+        });
+        return;
+      }
       if (prior.rows[0].source_session !== sourceSession || prior.rows[0].target_session !== targetSession) {
         await client.query('ROLLBACK');
         response.status(409).json({ message: 'This backup identifier was already used for a different rollover.' });
@@ -452,15 +639,33 @@ router.post('/rollover', requireRole('admin', 'clerk'), async (request, response
       return;
     }
 
-    const lockTables = [...new Set([
-      ...mongoose.modelNames()
-        .filter((name) => !EXCLUDED_ARCHIVE_MODELS.has(name))
-        .map((name) => safeIdentifier(mongoose.model(name).collection.collectionName)),
-      '"cloudinary_assets"',
-      '"session_archives"',
-    ])];
+    const lockTables = getRolloverLockTables();
     await client.query(
       `LOCK TABLE ${lockTables.map((table) => `public.${table}`).join(', ')} IN SHARE ROW EXCLUSIVE MODE`
+    );
+
+    const rollbackSnapshot = await makeRolloverUndoSnapshot(client, source);
+    const rollbackSnapshotBytes = Buffer.from(JSON.stringify(rollbackSnapshot.snapshot));
+    await client.query(
+      `INSERT INTO public.desktop_session_rollback
+         (id, archive_id, source_session, target_session, snapshot_sha256,
+          snapshot_gzip, post_rollover_sha256, created_at)
+       VALUES (1, $1, $2, $3, $4, $5, NULL, now())
+       ON CONFLICT (id) DO UPDATE
+       SET archive_id = EXCLUDED.archive_id,
+           source_session = EXCLUDED.source_session,
+           target_session = EXCLUDED.target_session,
+           snapshot_sha256 = EXCLUDED.snapshot_sha256,
+           snapshot_gzip = EXCLUDED.snapshot_gzip,
+           post_rollover_sha256 = NULL,
+           created_at = now()`,
+      [
+        archiveId,
+        source,
+        targetSession,
+        rollbackSnapshot.sha256,
+        gzipSync(rollbackSnapshotBytes),
+      ]
     );
 
     const liveSnapshot = await makeSnapshot(client, source);
@@ -547,6 +752,13 @@ router.post('/rollover', requireRole('admin', 'clerk'), async (request, response
        SET current_session_name = $1, updated_at = now()
        WHERE id = 1`,
       [targetSession]
+    );
+    const postRolloverSnapshot = await makeRolloverUndoSnapshot(client, targetSession);
+    await client.query(
+      `UPDATE public.desktop_session_rollback
+       SET post_rollover_sha256 = $2
+       WHERE id = 1 AND archive_id = $1`,
+      [archiveId, postRolloverSnapshot.sha256]
     );
     const result = {
       sourceSession: source,

@@ -108,7 +108,7 @@ const Settings = ({ session }) => {
         </p>
       </section>
 
-      {window.mgpsDesktop?.isDesktop ? <DesktopSessionManager /> : <CloudSessionManager />}
+      {window.mgpsDesktop?.isDesktop ? <DesktopSessionManager /> : <CloudSessionManager canRevertRollover />}
 
       <section className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <aside className="xl:col-span-4 space-y-6">
@@ -276,6 +276,7 @@ const DesktopSessionManager = () => {
   const [newPastSessionName, setNewPastSessionName] = useState('');
   const [copyClassSetup, setCopyClassSetup] = useState(true);
   const [rolloverPreview, setRolloverPreview] = useState(null);
+  const [undoInfo, setUndoInfo] = useState(null);
   const [targetSession, setTargetSession] = useState('');
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
@@ -291,6 +292,9 @@ const DesktopSessionManager = () => {
       apiFetch('/desktop-sessions/current-session', {
         headers: { 'X-MGPS-Desktop': '1' },
       }).then(({ currentSession: name }) => setCurrentSession(name)),
+      apiFetch('/desktop-sessions/rollover/revert-status').then((status) =>
+        setUndoInfo(status.archiveId ? status : null)
+      ),
     ]).catch((error) => setFeedback(error.message || 'Unable to load desktop sessions.'));
   }, []);
 
@@ -449,6 +453,13 @@ const DesktopSessionManager = () => {
         }),
       });
       setCurrentSession(result.currentSession);
+      setUndoInfo({
+        available: true,
+        archiveId: result.localArchiveId,
+        sourceSession: result.sourceSession,
+        targetSession: result.currentSession,
+        createdAt: new Date().toISOString(),
+      });
       await window.mgpsDesktop.archives.setActive('');
       setRolloverPreview(null);
       setTargetSession('');
@@ -464,6 +475,66 @@ const DesktopSessionManager = () => {
         ? ` Local backup “${archive.name}” is safely stored; no rollover was applied if the server rejected it.`
         : '';
       setFeedback(`${error.message || 'Session rollover failed.'}${backupNote}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revertLastRollover = async () => {
+    if (!undoInfo?.available || !undoInfo.archiveId) return;
+    if (!window.confirm(
+      `Revert ${undoInfo.targetSession} and restore ${undoInfo.sourceSession}?\n\nThis restores session-managed ERP records, server archives, and the current session from immediately before the rollover. It will proceed only if none of that data changed afterward.`
+    )) return;
+
+    setBusy(true);
+    setFeedback('Verifying the latest session state before restoring the previous session…');
+    let activeArchive = null;
+    let revertResult = null;
+    try {
+      activeArchive = await window.mgpsDesktop.archives.getActive();
+      await window.mgpsDesktop.archives.setActive('');
+      setSelectedId('');
+      setSelectedArchive(null);
+      const result = await apiFetch('/desktop-sessions/rollover/revert', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-MGPS-Desktop': '1',
+        },
+        body: JSON.stringify({ archiveId: undoInfo.archiveId }),
+      });
+      revertResult = result;
+      setCurrentSession(result.currentSession);
+      setUndoInfo(null);
+      setEditorValue('');
+      setFeedback(`Reverted ${result.previousSession}; current session is ${result.currentSession}.`);
+      try {
+        await refreshArchives();
+      } catch (refreshError) {
+        setFeedback(
+          `Reverted ${result.previousSession}; current session is ${result.currentSession}. Local archives could not refresh: ${refreshError.message}`
+        );
+      }
+    } catch (error) {
+      if (revertResult) {
+        setFeedback(
+          `Reverted ${revertResult.previousSession}; current session is ${revertResult.currentSession}. ${error.message}`
+        );
+      } else if (activeArchive) {
+        try {
+          await window.mgpsDesktop.archives.setActive(activeArchive.id);
+          setSelectedId(activeArchive.id);
+          setSelectedArchive(activeArchive);
+        } catch (restoreError) {
+          setFeedback(
+            `${error.message || 'Unable to revert the session rollover.'} The previously open local session could not be restored: ${restoreError.message}`
+          );
+          return;
+        }
+      }
+      if (!revertResult) {
+        setFeedback(error.message || 'Unable to revert the session rollover.');
+      }
     } finally {
       setBusy(false);
     }
@@ -588,6 +659,32 @@ const DesktopSessionManager = () => {
           Available only in the Clerk desktop app. It creates and verifies the local backup before promoting students.
         </p>
       </div>
+
+      {undoInfo && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4">
+          <div>
+            <p className="text-xs font-black text-rose-900">
+              Latest rollover: {undoInfo.sourceSession} → {undoInfo.targetSession}
+            </p>
+            <p className="mt-1 text-[10px] font-semibold text-rose-800">
+              Revert is allowed only if session-managed ERP records and server archives have not changed since.
+            </p>
+            {!undoInfo.available && (
+              <p className="mt-1 text-[10px] font-bold text-rose-700">
+                The current session is no longer the target session, so it cannot be reverted here.
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={revertLastRollover}
+            disabled={busy || !undoInfo.available}
+            className="rounded-xl border border-rose-300 bg-white px-4 py-2 text-xs font-black text-rose-800 disabled:opacity-50"
+          >
+            Revert last journey
+          </button>
+        </div>
+      )}
 
       {rolloverPreview && (
         <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">

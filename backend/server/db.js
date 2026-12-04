@@ -145,7 +145,21 @@ export const connectPostgres = async () => {
         snapshot_sha256 TEXT NOT NULL,
         result JSONB NOT NULL,
         actor_username TEXT NOT NULL,
-        completed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        completed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        reverted_at TIMESTAMPTZ
+      );
+      ALTER TABLE public.desktop_session_rollovers
+      ADD COLUMN IF NOT EXISTS reverted_at TIMESTAMPTZ;
+
+      CREATE TABLE IF NOT EXISTS public.desktop_session_rollback (
+        id SMALLINT PRIMARY KEY CHECK (id = 1),
+        archive_id TEXT NOT NULL UNIQUE,
+        source_session TEXT NOT NULL,
+        target_session TEXT NOT NULL,
+        snapshot_sha256 TEXT NOT NULL,
+        snapshot_gzip BYTEA NOT NULL,
+        post_rollover_sha256 TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
       );
 
       CREATE TABLE IF NOT EXISTS public.web_results (

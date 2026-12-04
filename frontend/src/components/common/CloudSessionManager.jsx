@@ -21,7 +21,11 @@ const storagePercent = (bytes, totalBytes) => {
   return Math.min(100, Math.max(0, (Number(bytes || 0) / Number(totalBytes)) * 100));
 };
 
-const CloudSessionManager = ({ canEditCurrentSession = false, canDeleteArchives = false }) => {
+const CloudSessionManager = ({
+  canEditCurrentSession = false,
+  canDeleteArchives = false,
+  canRevertRollover = false,
+}) => {
   const [currentSession, setCurrentSession] = useState('');
   const [storageUsage, setStorageUsage] = useState(null);
   const [editingCurrentSession, setEditingCurrentSession] = useState(false);
@@ -29,6 +33,7 @@ const CloudSessionManager = ({ canEditCurrentSession = false, canDeleteArchives 
   const [archives, setArchives] = useState([]);
   const [targetSession, setTargetSession] = useState('');
   const [preview, setPreview] = useState(null);
+  const [undoInfo, setUndoInfo] = useState(null);
   const [selectedArchiveId, setSelectedArchiveId] = useState('');
   const [selectedArchive, setSelectedArchive] = useState(null);
   const [selectedTable, setSelectedTable] = useState('');
@@ -52,6 +57,22 @@ const CloudSessionManager = ({ canEditCurrentSession = false, canDeleteArchives 
   useEffect(() => {
     refresh().catch((loadError) => setError(loadError.message || 'Unable to load sessions.'));
   }, []);
+
+  useEffect(() => {
+    if (!canRevertRollover) return undefined;
+    let active = true;
+    apiFetch('/desktop-sessions/rollover/revert-status')
+      .then((result) => {
+        if (active) setUndoInfo(result.archiveId ? result : null);
+      })
+      .catch((loadError) => {
+        if (active) setError(loadError.message || 'Unable to check rollover revert status.');
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [canRevertRollover]);
 
   const openArchive = async (archiveId) => {
     setSelectedArchiveId(archiveId);
@@ -198,12 +219,51 @@ const CloudSessionManager = ({ canEditCurrentSession = false, canDeleteArchives 
       setPreview(null);
       setSelectedArchiveId('');
       setSelectedArchive(null);
+      setUndoInfo({
+        available: true,
+        archiveId: result.localArchiveId,
+        sourceSession: result.sourceSession,
+        targetSession: result.currentSession,
+        createdAt: new Date().toISOString(),
+      });
       await refresh();
       setFeedback(
         `Session ${result.currentSession} started. Promoted ${result.promotedCount}; retained ${result.retainedCount}; graduated ${result.graduatedCount}; moved to alumni pending ${result.movedToPendingCount}. Permanently deleted the selected records and sanitized ${result.archivesSanitized} existing server archive(s).`
       );
     } catch (rolloverError) {
       setError(rolloverError.message || 'Session rollover failed.');
+      setFeedback('');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revertLastRollover = async () => {
+    if (!undoInfo?.available || !undoInfo.archiveId) return;
+    const confirmed = window.confirm(
+      `Revert ${undoInfo.targetSession} and restore ${undoInfo.sourceSession}?\n\nThis restores session-managed ERP records, server archives, and the current session from immediately before the rollover. It will proceed only if none of that data changed afterward.`
+    );
+    if (!confirmed) return;
+
+    setBusy(true);
+    setError('');
+    setFeedback('Verifying the latest session state before restoring the previous session…');
+    try {
+      const result = await apiFetch('/desktop-sessions/rollover/revert', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ archiveId: undoInfo.archiveId }),
+      });
+      setCurrentSession(result.currentSession);
+      setUndoInfo(null);
+      setFeedback(`Reverted ${result.previousSession}; current session is ${result.currentSession}.`);
+      try {
+        await refresh();
+      } catch (refreshError) {
+        setError(`Session reverted, but the page could not refresh: ${refreshError.message}`);
+      }
+    } catch (revertError) {
+      setError(revertError.message || 'Unable to revert the latest session rollover.');
       setFeedback('');
     } finally {
       setBusy(false);
@@ -312,6 +372,30 @@ const CloudSessionManager = ({ canEditCurrentSession = false, canDeleteArchives 
               </div>
             </div>
 
+            {storageUsage.rolloverUndoBytes > 0 && (
+              <div>
+                <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
+                  <span className="font-bold text-slate-800">Latest rollover revert backup</span>
+                  <span className="font-black text-rose-700">
+                    {formatBytes(storageUsage.rolloverUndoBytes)} / {formatBytes(storageUsage.databaseBytes)}
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label={`Latest rollover revert backup: ${formatBytes(storageUsage.rolloverUndoBytes)} of ${formatBytes(storageUsage.databaseBytes)} database storage used`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(storagePercent(storageUsage.rolloverUndoBytes, storageUsage.databaseBytes))}
+                  className="h-2 overflow-hidden rounded-full bg-slate-200"
+                >
+                  <div
+                    className="h-full rounded-full bg-rose-500"
+                    style={{ width: `${storagePercent(storageUsage.rolloverUndoBytes, storageUsage.databaseBytes)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             {storageUsage.archives.map((archive) => (
               <div key={archive.id}>
                 <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
@@ -360,6 +444,32 @@ const CloudSessionManager = ({ canEditCurrentSession = false, canDeleteArchives 
           Admin and Clerk can start a session. A server-side snapshot is required first.
         </span>
       </div>
+
+      {canRevertRollover && undoInfo && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4">
+          <div>
+            <p className="text-xs font-black text-rose-900">
+              Latest rollover: {undoInfo.sourceSession} → {undoInfo.targetSession}
+            </p>
+            <p className="mt-1 text-[10px] font-semibold text-rose-800">
+              Revert is allowed only if session-managed ERP records and server archives have not changed since.
+            </p>
+            {!undoInfo.available && (
+              <p className="mt-1 text-[10px] font-bold text-rose-700">
+                The current session is no longer the target session, so it cannot be reverted here.
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={revertLastRollover}
+            disabled={busy || !undoInfo.available}
+            className="rounded-xl border border-rose-300 bg-white px-4 py-2 text-xs font-black text-rose-800 disabled:opacity-50"
+          >
+            Revert last journey
+          </button>
+        </div>
+      )}
 
       {preview && (
         <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
