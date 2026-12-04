@@ -52,12 +52,14 @@ export function AuthProvider({ children }) {
   // Start with "splash" so the app doesn't flash login before checking session
   const [screen, setScreen] = useState("splash");
   const [user, setUser] = useState(null);
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
   const [selectedModule, setSelectedModule] = useState(null);
   const [loading, setLoading] = useState(false);
   const lastSessionRefreshRef = useRef(0);
   const sessionRefreshInFlightRef = useRef(false);
   const userRef = useRef(user);
   userRef.current = user;
+  const isMaintenanceRestrictedRole = ["teacher", "clerk", "student"].includes(user?.role);
 
   function openNotificationInbox(role) {
     setSelectedModule("Notifications");
@@ -215,6 +217,32 @@ export function AuthProvider({ children }) {
     };
   }, [user?.token]);
 
+  useEffect(() => {
+    if (!isMaintenanceRestrictedRole) return undefined;
+
+    let active = true;
+    const checkMaintenanceMode = async () => {
+      try {
+        const status = await apiRequest("/maintenance-mode");
+        if (active) setMaintenanceMode(status?.enabled === true);
+      } catch (error) {
+        console.warn("Maintenance status check failed:", error?.message || error);
+      }
+    };
+
+    checkMaintenanceMode();
+    const timer = setInterval(checkMaintenanceMode, 10_000);
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") checkMaintenanceMode();
+    });
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+      subscription.remove();
+    };
+  }, [isMaintenanceRestrictedRole, user?.token]);
+
   async function login(username, password) {
     setLoading(true);
 
@@ -225,6 +253,7 @@ export function AuthProvider({ children }) {
       const sessionData = hydrateUser({ ...response, role });
 
       await AsyncStorage.setItem(SESSION_KEY, JSON.stringify(sessionData));
+      setMaintenanceMode(false);
       lastSessionRefreshRef.current = Date.now();
       setUser(sessionData);
       if (sessionData.mustChangePassword) {
@@ -381,6 +410,7 @@ export function AuthProvider({ children }) {
     disconnectRealtime();
     try { globalThis.__mgpsUsersCache = null; } catch { /* noop */ }
     setUser(null);
+    setMaintenanceMode(false);
     setSelectedModule(null);
     setScreen("login");
   }
@@ -405,6 +435,7 @@ export function AuthProvider({ children }) {
         screen,
         setScreen,
         user,
+        maintenanceMode: isMaintenanceRestrictedRole && maintenanceMode,
         selectedModule,
         loading,
         login,

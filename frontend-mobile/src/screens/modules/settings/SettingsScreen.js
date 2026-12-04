@@ -1,6 +1,6 @@
 // Settings — change password (all roles), notification prefs (local),
 // and admin-only Danger Zone factory reset. Mirrors web Admin/Settings.jsx.
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Alert, Text, View } from "react-native";
 
 import { apiRequest } from "../../../api/apiClient";
@@ -33,15 +33,56 @@ export default function SettingsScreen({ user }) {
   const { mode, setMode, palette } = useTheme();
   const pwBanner = useBanner();
   const resetBanner = useBanner();
+  const maintenanceBanner = useBanner();
+  const showMaintenanceError = maintenanceBanner.showError;
 
   const [pw, setPw] = useState({ currentPassword: "", newPassword: "", confirmPassword: "" });
   const [savingPw, setSavingPw] = useState(false);
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [loadingMaintenance, setLoadingMaintenance] = useState(isAdmin);
+  const [savingMaintenance, setSavingMaintenance] = useState(false);
 
   const [prefs, setPrefs] = useState({ email: true, push: true, attendance: true, exams: true });
 
   const [scopes, setScopes] = useState([]);
   const [confirmText, setConfirmText] = useState("");
   const [resetting, setResetting] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let active = true;
+    apiRequest("/maintenance-mode")
+      .then((status) => {
+        if (active) setMaintenanceMode(status?.enabled === true);
+      })
+      .catch((error) => {
+        if (active) showMaintenanceError(error);
+      })
+      .finally(() => {
+        if (active) setLoadingMaintenance(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, showMaintenanceError]);
+
+  async function updateMaintenanceMode(enabled) {
+    if (loadingMaintenance || savingMaintenance) return;
+    setSavingMaintenance(true);
+    maintenanceBanner.clear();
+    try {
+      const status = await apiRequest("/maintenance-mode", {
+        method: "PUT",
+        body: JSON.stringify({ enabled }),
+      });
+      setMaintenanceMode(status?.enabled === true);
+    } catch (error) {
+      maintenanceBanner.showError(error);
+    } finally {
+      setSavingMaintenance(false);
+    }
+  }
 
   const updatePw = (field, value) => setPw((current) => ({ ...current, [field]: value }));
   const toggleScope = (key) =>
@@ -149,6 +190,23 @@ export default function SettingsScreen({ user }) {
         <Toggle label="Exam & result alerts" value={prefs.exams} onValueChange={(v) => setPrefs((p) => ({ ...p, exams: v }))} />
         <Text style={[styles.note, { color: palette.inkSoft }]}>Preferences apply to this device.</Text>
       </Card>
+
+      {isAdmin && (
+        <Card>
+          <SectionTitle>Maintenance Mode</SectionTitle>
+          <Banner type="error" message={maintenanceBanner.error} />
+          <Banner type="success" message={maintenanceBanner.success} />
+          <Text style={[styles.note, { color: palette.inkSoft }]}>
+            Temporarily block teacher, clerk, and student portals while updates are in progress.
+          </Text>
+          <View style={{ height: 10 }} />
+          <Toggle
+            label={loadingMaintenance ? "Loading maintenance status…" : savingMaintenance ? "Saving…" : "Maintenance mode"}
+            value={maintenanceMode}
+            onValueChange={updateMaintenanceMode}
+          />
+        </Card>
+      )}
 
       {isAdmin && (
         <Card style={styles.dangerCard}>

@@ -72,8 +72,87 @@ function ProtectedPortal({ allowedRole, session, onLogout, onStudentChange, onPa
   }
 
   return (
-    <PortalShell
+    <MaintenancePortal
       role={allowedRole}
+      session={session}
+      onLogout={onLogout}
+      onStudentChange={onStudentChange}
+    />
+  );
+}
+
+function MaintenancePortal({ role, session, onLogout, onStudentChange }) {
+  const restricted = ['teacher', 'clerk', 'student'].includes(role);
+  const [status, setStatus] = useState({ loading: restricted, enabled: false, error: '' });
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    if (!restricted) return undefined;
+    let active = true;
+
+    const checkMaintenance = async () => {
+      try {
+        const result = await apiFetch('/maintenance-mode');
+        if (active) setStatus({ loading: false, enabled: result.enabled === true, error: '' });
+      } catch (error) {
+        if (active) setStatus({ loading: false, enabled: false, error: error.message });
+      }
+    };
+
+    checkMaintenance();
+    const interval = window.setInterval(checkMaintenance, 10_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [restricted, retry]);
+
+  if (restricted && (status.loading || status.enabled || status.error)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-950 p-6 text-center">
+        <div className="max-w-md rounded-3xl border border-white/10 bg-white/10 p-8 text-white shadow-2xl">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-400/15 text-3xl">
+            {status.error ? '!' : status.loading ? '…' : '🛠'}
+          </div>
+          <h1 className="text-2xl font-black">
+            {status.error ? 'Portal status unavailable' : status.loading ? 'Checking portal status' : 'Maintenance in progress'}
+          </h1>
+          <p className="mt-3 text-sm font-medium text-slate-300">
+            {status.error
+              ? status.error
+              : status.loading
+                ? 'Please wait while we check whether the portal is available.'
+                : 'The teacher, clerk, and student portals are temporarily unavailable. Please try again later.'}
+          </p>
+          {status.error && (
+            <button
+              type="button"
+              onClick={() => {
+                setStatus({ loading: true, enabled: false, error: '' });
+                setRetry((value) => value + 1);
+              }}
+              className="mt-6 rounded-xl bg-white px-5 py-3 text-sm font-bold text-slate-900"
+            >
+              Try again
+            </button>
+          )}
+          {status.enabled && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="mt-6 rounded-xl border border-white/20 px-5 py-3 text-sm font-bold text-white"
+            >
+              Sign out
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <PortalShell
+      role={role}
       session={session}
       onLogout={onLogout}
       onStudentChange={onStudentChange}

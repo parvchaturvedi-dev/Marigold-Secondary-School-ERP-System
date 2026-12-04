@@ -12,6 +12,9 @@ const Settings = ({ onLogout } = {}) => {
   const [twoFactor, setTwoFactor] = useState(true);
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [maintenanceLoading, setMaintenanceLoading] = useState(true);
+  const [maintenanceSaving, setMaintenanceSaving] = useState(false);
+  const [maintenanceError, setMaintenanceError] = useState('');
 
   // Factory Reset State Manager
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -19,6 +22,41 @@ const Settings = ({ onLogout } = {}) => {
   const [confirmText, setConfirmText] = useState('');
   const [resetLoading, setResetLoading] = useState(false);
   const [resetError, setResetError] = useState('');
+
+  React.useEffect(() => {
+    let active = true;
+    apiFetch('/maintenance-mode')
+      .then((result) => {
+        if (active) setMaintenanceMode(result.enabled === true);
+      })
+      .catch((error) => {
+        if (active) setMaintenanceError(error.message);
+      })
+      .finally(() => {
+        if (active) setMaintenanceLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleMaintenanceToggle = async () => {
+    setMaintenanceSaving(true);
+    setMaintenanceError('');
+    try {
+      const result = await apiFetch('/maintenance-mode', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !maintenanceMode }),
+      });
+      setMaintenanceMode(result.enabled === true);
+    } catch (error) {
+      setMaintenanceError(error.message);
+    } finally {
+      setMaintenanceSaving(false);
+    }
+  };
 
   const toggleScope = (key) => {
     setResetError('');
@@ -158,12 +196,27 @@ const Settings = ({ onLogout } = {}) => {
             <div className="flex items-center justify-between p-2.5 bg-white/50 border border-slate-100/80 rounded-xl">
               <div>
                 <p className="text-slate-900 font-black">Maintenance Mode</p>
-                <span className="text-[10px] text-slate-500 font-medium">Temporarily lock student and clerk portals during updates.</span>
+                <span className="text-[10px] text-slate-500 font-medium">Temporarily lock teacher, clerk, and student portals during updates.</span>
               </div>
-              <button type="button" onClick={() => setMaintenanceMode(!maintenanceMode)} className="text-slate-900 transition-colors">
-                {maintenanceMode ? <ToggleRight className="w-9 h-9 text-red-600 animate-pulse" /> : <ToggleLeft className="w-9 h-9 text-neutral-400" />}
+              <button
+                type="button"
+                onClick={handleMaintenanceToggle}
+                disabled={maintenanceLoading || maintenanceSaving}
+                aria-label={maintenanceMode ? 'Turn maintenance mode off' : 'Turn maintenance mode on'}
+                className="text-slate-900 transition-colors disabled:opacity-50"
+              >
+                {maintenanceSaving
+                  ? <Loader2 className="w-8 h-8 animate-spin text-slate-500" />
+                  : maintenanceMode
+                    ? <ToggleRight className="w-9 h-9 text-red-600 animate-pulse" />
+                    : <ToggleLeft className="w-9 h-9 text-neutral-400" />}
               </button>
             </div>
+            {maintenanceError && (
+              <p role="alert" className="text-[10px] font-semibold text-red-700">
+                Maintenance mode could not be updated: {maintenanceError}
+              </p>
+            )}
           </div>
 
         </div>

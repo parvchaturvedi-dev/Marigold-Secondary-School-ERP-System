@@ -14,6 +14,7 @@ import StudentDashboardScreen from "./src/screens/StudentDashboardScreen";
 import StudentModuleScreen from "./src/screens/StudentModuleScreen";
 import TimetableScreen from "./src/screens/TimetableScreen";
 import ConnectedModuleScreen from "./src/screens/ConnectedModuleScreen";
+import MaintenanceScreen from "./src/screens/MaintenanceScreen";
 
 import AdminDashboardScreen from "./src/modules/admin/screens/AdminDashboardScreen";
 import TeacherDashboardScreen from "./src/modules/teacher/screens/TeacherDashboardScreen";
@@ -45,7 +46,7 @@ function ScreenPrivacyProtection() {
 const SUB_SCREENS = new Set(["student-module", "timetable", "connected-module"]);
 
 function Navigator() {
-  const { screen, goBack } = useAuth();
+  const { screen, goBack, maintenanceMode } = useAuth();
   const lastBackPress = useRef(0);
   const [authStage, setAuthStage] = useState("splash");
   const [previousScreen, setPreviousScreen] = useState(screen);
@@ -115,6 +116,7 @@ function Navigator() {
   }, [screen, goBack, authStage]);
 
   if (screen === "splash") return null;
+  if (maintenanceMode) return <MaintenanceScreen />;
   if (screen === "login" && authStage === "splash") {
     return (
       <Animated.View style={{ flex: 1, transform: [{ translateX: slideAnim }] }}>

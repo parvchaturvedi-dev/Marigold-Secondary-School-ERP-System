@@ -24,6 +24,7 @@ import whatsappRoutes from './routes/whatsapp.js';
 import inventoryRoutes from './routes/inventory.js';
 import webResultsRoutes, { publicWebResultsRouter } from './routes/webResults.js';
 import leaveRequestRoutes from './routes/leaveRequests.js';
+import maintenanceModeRoutes from './routes/maintenanceMode.js';
 import meetingRoutes from './routes/meetings.js';
 import moduleStateRoutes from './routes/moduleState.js';
 import mediaRoutes from './routes/media.js';
@@ -38,6 +39,7 @@ import vaultRoutes from './routes/vault.js';
 import { closePostgres, connectPostgres, getDbStatus, isMongoConnected } from './db.js';
 import { scheduleEventCleanup } from './utils/eventCleanup.js';
 import { requireAuth } from './middleware/auth.js';
+import { maintenanceModeGuard } from './middleware/maintenanceMode.js';
 import { verifyAuthToken } from './utils/authToken.js';
 import User from './models/User.js';
 import { needsPasswordChange } from './utils/passwordPolicy.js';
@@ -165,6 +167,7 @@ app.use('/api/public/web-results', publicWebResultsRouter);
 // they must be mounted ahead of the global guard.
 app.use('/api/media', mediaRoutes);
 app.use('/api', requireAuth);
+app.use('/api', maintenanceModeGuard);
 app.use('/api', (request, response, next) => {
   if (request.auth?.role !== 'employee') {
     next();
@@ -214,6 +217,7 @@ app.use('/api/whatsapp-integration', whatsappIntegrationRoutes);
 app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/leave-requests', leaveRequestRoutes);
+app.use('/api/maintenance-mode', maintenanceModeRoutes);
 app.use('/api/meetings', meetingRoutes);
 app.use('/api/module-state', moduleStateRoutes);
 app.use('/api/web-results', webResultsRoutes);
