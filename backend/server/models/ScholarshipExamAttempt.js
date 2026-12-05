@@ -4,6 +4,7 @@ const answerSchema = new mongoose.Schema(
   {
     questionId: { type: mongoose.Schema.Types.ObjectId, required: true },
     selectedOptionIndex: { type: Number, min: 0, default: null },
+    markedForReview: { type: Boolean, default: false },
   },
   { _id: false }
 );

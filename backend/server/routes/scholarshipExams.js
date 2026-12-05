@@ -16,6 +16,7 @@ import { createPasswordHash, verifyPassword } from '../utils/identity.js';
 import { indianMobileLookupValues, normalizeIndianMobile } from '../utils/indianMobile.js';
 import { saveScholarshipStudentSession } from '../utils/scholarshipSession.js';
 import {
+  completedSectionElapsedSeconds,
   isScholarshipResultReleased,
   scoreScholarshipAttempt,
   sectionsForClass,
@@ -587,6 +588,7 @@ router.get('/students/results/:examId', requireScholarshipStudent, async (reques
     item.selectedOptionIndex,
   ]));
   const sections = sectionsForClass(exam, student.className);
+  const sectionTime = completedSectionElapsedSeconds(sections, attempt.sectionTimings);
   response.json({
     score: attempt.score,
     totalMarks: attempt.totalMarks,
@@ -594,10 +596,9 @@ router.get('/students/results/:examId', requireScholarshipStudent, async (reques
     startedAt: attempt.startedAt,
     submittedAt: attempt.submittedAt,
     sections: sections.map((section) => {
-      const timing = attempt.sectionTimings.find((item) => item.sectionId.toString() === section._id.toString());
       return {
         name: section.name,
-        elapsedSeconds: timing?.elapsedSeconds || 0,
+        elapsedSeconds: sectionTime[section._id.toString()] || 0,
         questions: section.questions.map((question) => {
           const selectedOptionIndex = answers.get(question._id.toString());
           return {
@@ -633,14 +634,22 @@ router.get('/students/attempts/:attemptId', requireScholarshipStudent, async (re
     item.questionId.toString(),
     item.selectedOptionIndex,
   ]));
+  const markedForReview = new Map(attempt.answers.map((item) => [
+    item.questionId.toString(),
+    item.markedForReview === true,
+  ]));
+  const sections = sectionsForClass(exam, attempt.className);
   response.json({
     attempt: {
       id: attempt._id.toString(),
       status: attempt.status,
+      startedAt: attempt.startedAt.toISOString(),
       deadlineAt: attempt.deadlineAt.toISOString(),
       currentSectionId: attempt.sectionTimings.find((item) => !item.endedAt)?.sectionId.toString() || '',
       currentSectionStartedAt: attempt.sectionTimings.find((item) => !item.endedAt)?.startedAt.toISOString() || '',
       answers: Object.fromEntries(answers),
+      markedForReview: Object.fromEntries(markedForReview),
+      sectionElapsedSeconds: completedSectionElapsedSeconds(sections, attempt.sectionTimings),
       exam: asPublicExam(exam, attempt.className),
     },
   });
@@ -710,9 +719,26 @@ router.put('/students/attempts/:attemptId/answers', requireScholarshipStudent, a
     return;
   }
   const questionId = clean(request.body.questionId);
-  const selectedOptionIndex = request.body.selectedOptionIndex === null
-    ? null
-    : Number(request.body.selectedOptionIndex);
+  const hasSelectedOption = Object.prototype.hasOwnProperty.call(request.body, 'selectedOptionIndex');
+  const hasReviewField = Object.prototype.hasOwnProperty.call(request.body, 'markedForReview');
+  const hasReviewFlag = typeof request.body.markedForReview === 'boolean';
+  if (hasReviewField && !hasReviewFlag) {
+    response.status(400).json({ message: 'Review status must be true or false.' });
+    return;
+  }
+  if (!hasSelectedOption && !hasReviewFlag) {
+    response.status(400).json({ message: 'Provide an answer or review status for this question.' });
+    return;
+  }
+  const previous = attempt.answers.find((item) => item.questionId.toString() === clean(request.body.questionId));
+  const selectedOptionIndex = hasSelectedOption
+    ? request.body.selectedOptionIndex === null
+      ? null
+      : Number(request.body.selectedOptionIndex)
+    : previous?.selectedOptionIndex ?? null;
+  const markedForReview = hasReviewFlag
+    ? request.body.markedForReview
+    : previous?.markedForReview === true;
   const sections = sectionsForClass(exam, attempt.className);
   const found = sections.flatMap((section) => section.questions.map((question) => ({
     question,
@@ -731,12 +757,16 @@ router.put('/students/attempts/:attemptId/answers', requireScholarshipStudent, a
   }
   const schedule = exam.classSchedules.find((item) => item.className === attempt.className);
   const sectionTimeLimit = exam.durationMode === 'per_section'
-    ? (found.section.durationMinutes || exam.durationMinutes) * 60_000
+    ? (found.section.durationMinutes || exam.durationMinutes) * 60
     : null;
-  if (
-    sectionTimeLimit &&
-    Date.now() - new Date(activeSection.startedAt).getTime() >= sectionTimeLimit
-  ) {
+  const elapsedBeforeCurrentVisit = attempt.sectionTimings
+    .filter((timing) => timing.endedAt && timing.sectionId.toString() === found.section._id.toString())
+    .reduce((total, timing) => total + Math.max(0, Number(timing.elapsedSeconds) || 0), 0);
+  const elapsedThisVisit = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(activeSection.startedAt).getTime()) / 1000)
+  );
+  if (sectionTimeLimit && elapsedBeforeCurrentVisit + elapsedThisVisit >= sectionTimeLimit) {
     response.status(409).json({ message: 'This section time has ended.' });
     return;
   }
@@ -745,9 +775,12 @@ router.put('/students/attempts/:attemptId/answers', requireScholarshipStudent, a
     response.status(409).json({ message: 'The exam window has ended. Your answers were submitted.' });
     return;
   }
-  const previous = attempt.answers.find((item) => item.questionId.toString() === questionId);
-  if (previous) previous.selectedOptionIndex = selectedOptionIndex;
-  else attempt.answers.push({ questionId, selectedOptionIndex });
+  if (previous) {
+    if (hasSelectedOption) previous.selectedOptionIndex = selectedOptionIndex;
+    previous.markedForReview = markedForReview;
+  } else {
+    attempt.answers.push({ questionId, selectedOptionIndex, markedForReview });
+  }
   await attempt.save();
   response.json({ saved: true });
 });
@@ -770,18 +803,43 @@ router.post('/students/attempts/:attemptId/sections/:sectionId/finish', requireS
   const currentIndex = sections.findIndex((section) =>
     section._id.toString() === active?.sectionId.toString()
   );
-  const nextIndex = sections.findIndex((section) =>
+  const targetIndex = sections.findIndex((section) =>
     section._id.toString() === request.params.sectionId
   );
-  if (!active || currentIndex < 0 || nextIndex !== currentIndex + 1) {
-    response.status(400).json({ message: 'Sections must be completed in order.' });
+  if (!active || currentIndex < 0 || targetIndex < 0 || targetIndex === currentIndex) {
+    response.status(400).json({ message: 'Choose a different valid section.' });
+    return;
+  }
+  if (!exam.sectionSwitchingEnabled && targetIndex !== currentIndex + 1) {
+    response.status(409).json({ message: 'Sections must be completed in order.' });
     return;
   }
   const now = new Date();
+  const currentSection = sections[currentIndex];
+  const targetSection = sections[targetIndex];
+  const currentSectionElapsedBeforeVisit = attempt.sectionTimings
+    .filter((timing) => timing.endedAt && timing.sectionId.toString() === currentSection._id.toString())
+    .reduce((total, timing) => total + Math.max(0, Number(timing.elapsedSeconds) || 0), 0);
+  const currentVisitElapsedSeconds = Math.max(
+    0,
+    Math.floor((now.getTime() - new Date(active.startedAt).getTime()) / 1000)
+  );
+  const currentSectionTimeLimit = exam.durationMode === 'per_section'
+    ? (currentSection.durationMinutes || exam.durationMinutes) * 60
+    : null;
   const isExpired = exam.durationMode === 'per_section' &&
-    now.getTime() - new Date(active.startedAt).getTime() >=
-      (sections[currentIndex].durationMinutes || exam.durationMinutes) * 60_000;
-  const sectionQuestions = sections[currentIndex].questions.map((question) => question._id.toString());
+    currentSectionElapsedBeforeVisit + currentVisitElapsedSeconds >= currentSectionTimeLimit;
+  const targetSectionElapsed = attempt.sectionTimings
+    .filter((timing) => timing.endedAt && timing.sectionId.toString() === targetSection._id.toString())
+    .reduce((total, timing) => total + Math.max(0, Number(timing.elapsedSeconds) || 0), 0);
+  const targetSectionTimeLimit = exam.durationMode === 'per_section'
+    ? (targetSection.durationMinutes || exam.durationMinutes) * 60
+    : null;
+  if (targetSectionTimeLimit && targetSectionElapsed >= targetSectionTimeLimit) {
+    response.status(409).json({ message: `Time for ${targetSection.name} has ended.` });
+    return;
+  }
+  const sectionQuestions = currentSection.questions.map((question) => question._id.toString());
   const answered = new Set(attempt.answers
     .filter((answer) => answer.selectedOptionIndex !== null)
     .map((answer) => answer.questionId.toString()));
@@ -791,15 +849,17 @@ router.post('/students/attempts/:attemptId/sections/:sectionId/finish', requireS
     return;
   }
   active.endedAt = now;
-  active.elapsedSeconds = Math.max(0, Math.floor((now.getTime() - new Date(active.startedAt).getTime()) / 1000));
-  if (nextIndex === sections.length - 1) {
-    await submitAttempt(attempt, exam, now);
-    response.json({ completed: true });
-    return;
-  }
-  attempt.sectionTimings.push({ sectionId: sections[nextIndex]._id, startedAt: now });
+  active.elapsedSeconds = currentSectionTimeLimit
+    ? Math.min(currentVisitElapsedSeconds, Math.max(0, currentSectionTimeLimit - currentSectionElapsedBeforeVisit))
+    : currentVisitElapsedSeconds;
+  attempt.sectionTimings.push({ sectionId: targetSection._id, startedAt: now });
   await attempt.save();
-  response.json({ completed: false, nextSectionId: sections[nextIndex]._id.toString() });
+  response.json({
+    completed: false,
+    nextSectionId: targetSection._id.toString(),
+    currentSectionStartedAt: now.toISOString(),
+    sectionElapsedSeconds: completedSectionElapsedSeconds(sections, attempt.sectionTimings),
+  });
 });
 
 router.post('/students/attempts/:attemptId/submit', requireScholarshipStudent, async (request, response) => {
@@ -1209,6 +1269,8 @@ router.get('/admin/attempts/:attemptId', async (request, response) => {
     answer.questionId.toString(),
     answer.selectedOptionIndex,
   ]));
+  const sections = sectionsForClass(exam, attempt.className);
+  const sectionTime = completedSectionElapsedSeconds(sections, attempt.sectionTimings);
   response.json({
     student: safeStudent(student),
     score: attempt.score,
@@ -1216,11 +1278,10 @@ router.get('/admin/attempts/:attemptId', async (request, response) => {
     percentage: attempt.totalMarks ? Math.round((attempt.score / attempt.totalMarks) * 10000) / 100 : null,
     startedAt: attempt.startedAt,
     submittedAt: attempt.submittedAt,
-    sections: sectionsForClass(exam, attempt.className).map((section) => {
-      const timing = attempt.sectionTimings.find((item) => item.sectionId.toString() === section._id.toString());
+    sections: sections.map((section) => {
       return {
         name: section.name,
-        elapsedSeconds: timing?.elapsedSeconds || 0,
+        elapsedSeconds: sectionTime[section._id.toString()] || 0,
         questions: section.questions.map((question) => {
           const selectedOptionIndex = answers.get(question._id.toString());
           return {

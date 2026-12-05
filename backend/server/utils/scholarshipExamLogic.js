@@ -36,3 +36,12 @@ export const scoreScholarshipAttempt = (sections, answers) => {
     totalMarks: Math.round(totalMarks * 100) / 100,
   };
 };
+
+export const completedSectionElapsedSeconds = (sections, timings = []) =>
+  Object.fromEntries(sections.map((section) => {
+    const sectionId = section._id.toString();
+    const elapsedSeconds = timings
+      .filter((timing) => timing.endedAt && timing.sectionId.toString() === sectionId)
+      .reduce((total, timing) => total + Math.max(0, Number(timing.elapsedSeconds) || 0), 0);
+    return [sectionId, elapsedSeconds];
+  }));

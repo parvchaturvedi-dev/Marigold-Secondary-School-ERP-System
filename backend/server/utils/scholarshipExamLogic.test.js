@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  completedSectionElapsedSeconds,
   isScholarshipResultReleased,
   scoreScholarshipAttempt,
   sectionsForClass,
@@ -53,6 +54,20 @@ test('score counts only exact correct answers and returns maximum marks', () => 
     { questionId: 'question-second', selectedOptionIndex: 0 },
   ]);
   assert.deepEqual(result, { score: 2, totalMarks: 4 });
+});
+
+test('completed section time accumulates across section switches', () => {
+  const sections = [{ _id: { toString: () => 'section-a' } }, { _id: { toString: () => 'section-b' } }];
+  const timings = [
+    { sectionId: { toString: () => 'section-a' }, endedAt: new Date(), elapsedSeconds: 30 },
+    { sectionId: { toString: () => 'section-b' }, endedAt: null, elapsedSeconds: 0 },
+    { sectionId: { toString: () => 'section-a' }, endedAt: new Date(), elapsedSeconds: 45 },
+  ];
+
+  assert.deepEqual(completedSectionElapsedSeconds(sections, timings), {
+    'section-a': 75,
+    'section-b': 0,
+  });
 });
 
 test('class results require an admin release and respect the scheduled release time', () => {

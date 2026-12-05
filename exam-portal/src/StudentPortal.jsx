@@ -1,6 +1,6 @@
 import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Form, Input, Modal, Progress, Radio, Select, Space, Spin, Tag } from 'antd';
-import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, FileTextOutlined, HomeOutlined, LockOutlined, LogoutOutlined, MailOutlined, MenuOutlined, MoonOutlined, PhoneOutlined, PlusOutlined, SafetyCertificateOutlined, SettingOutlined, SunOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Form, Input, Modal, Progress, Select, Space, Spin, Tag } from 'antd';
+import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, CheckOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, DeleteOutlined, FileTextOutlined, FlagOutlined, HomeOutlined, InfoCircleOutlined, LockOutlined, LogoutOutlined, MailOutlined, MenuOutlined, MoonOutlined, PhoneOutlined, PlusOutlined, SafetyCertificateOutlined, SettingOutlined, SunOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { apiRequest, clearStudentAccessToken, setStudentAccessToken } from './api.js';
 import Logo from '../../frontend/src/assets/logo.png';
@@ -189,6 +189,10 @@ function StudentPortal() {
   const [examAttempt, setExamAttempt] = useState(null);
   const [questionIndex, setQuestionIndex] = useState(0);
   const [answerBusy, setAnswerBusy] = useState(false);
+  const [sectionSwitchBusy, setSectionSwitchBusy] = useState(false);
+  const [questionNavigatorOpen, setQuestionNavigatorOpen] = useState(false);
+  const [testInstructionsOpen, setTestInstructionsOpen] = useState(false);
+  const [submitConfirmOpen, setSubmitConfirmOpen] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [result, setResult] = useState(null);
   const [resultExam, setResultExam] = useState(null);
@@ -397,8 +401,12 @@ function StudentPortal() {
       await loadExams();
       return;
     }
+    submitInFlight.current = false;
+    finishInFlight.current = false;
     setExamAttempt(data.attempt);
     setQuestionIndex(0);
+    setQuestionNavigatorOpen(false);
+    setSubmitConfirmOpen(false);
     setPage('test');
   };
 
@@ -429,10 +437,11 @@ function StudentPortal() {
     const tick = async () => {
       const now = Date.now();
       const examSeconds = Math.ceil((new Date(examAttempt.deadlineAt).getTime() - now) / 1000);
+      const sectionElapsedSeconds = Number(examAttempt.sectionElapsedSeconds?.[currentSection?.id] || 0);
       const sectionSeconds = examAttempt.exam.durationMode === 'per_section' && currentSection
         ? Math.ceil((
           new Date(examAttempt.currentSectionStartedAt).getTime() +
-          (currentSection.durationMinutes || examAttempt.exam.durationMinutes) * 60_000 -
+          Math.max(0, (currentSection.durationMinutes || examAttempt.exam.durationMinutes) * 60 - sectionElapsedSeconds) * 1000 -
           now
         ) / 1000)
         : examSeconds;
@@ -467,6 +476,32 @@ function StudentPortal() {
     }
   };
 
+  const toggleReviewFlag = async (question) => {
+    if (!examAttempt || !question || answerBusy) return;
+    const markedForReview = !examAttempt.markedForReview?.[question.id];
+    setAnswerBusy(true);
+    try {
+      await apiRequest(`/scholarship-exams/students/attempts/${examAttempt.id}/answers`, {
+        method: 'PUT',
+        body: { questionId: question.id, markedForReview },
+      });
+      setExamAttempt((current) => ({
+        ...current,
+        markedForReview: { ...current.markedForReview, [question.id]: markedForReview },
+      }));
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setAnswerBusy(false);
+    }
+  };
+
+  const clearAnswer = async (question) => {
+    if (question && examAttempt?.answers[question.id] !== null && examAttempt?.answers[question.id] !== undefined) {
+      await saveAnswer(question, null);
+    }
+  };
+
   const submitAttempt = async () => {
     if (!examAttempt || examAttempt.status === 'submitted' || submitInFlight.current) return;
     submitInFlight.current = true;
@@ -485,15 +520,41 @@ function StudentPortal() {
 
   const finishSection = async (automatic = false) => {
     if (!examAttempt || currentSectionIndex < 0 || !currentSection || finishInFlight.current) return;
-    const nextSection = examAttempt.exam.sections[currentSectionIndex + 1];
+    let nextSection = examAttempt.exam.sections[currentSectionIndex + 1];
+    if (automatic && examAttempt.exam.durationMode === 'per_section' && examAttempt.exam.sectionSwitchingEnabled) {
+      const sections = examAttempt.exam.sections;
+      nextSection = Array.from({ length: sections.length - 1 }, (_, offset) => (
+        sections[(currentSectionIndex + offset + 1) % sections.length]
+      )).find((section) => (
+        (section.durationMinutes || examAttempt.exam.durationMinutes) * 60 -
+        Number(examAttempt.sectionElapsedSeconds?.[section.id] || 0) > 0
+      ));
+    }
     if (!nextSection) {
-      await submitAttempt();
+      if (automatic) await submitAttempt();
+      else setSubmitConfirmOpen(true);
       return;
     }
+    await switchSection(nextSection.id, 0, automatic);
+  };
+
+  const switchSection = async (sectionId, targetQuestionIndex = 0, automatic = false) => {
+    if (!examAttempt || finishInFlight.current) return false;
+    const targetIndex = examAttempt.exam.sections.findIndex((section) => section.id === sectionId);
+    if (targetIndex < 0) return false;
+    if (sectionId === examAttempt.currentSectionId) {
+      setQuestionIndex(targetQuestionIndex);
+      return true;
+    }
+    if (!examAttempt.exam.sectionSwitchingEnabled && targetIndex !== currentSectionIndex + 1) {
+      if (!automatic) setError('Sections must be completed in order for this exam.');
+      return false;
+    }
     finishInFlight.current = true;
+    setSectionSwitchBusy(true);
     try {
       const data = await apiRequest(
-        `/scholarship-exams/students/attempts/${examAttempt.id}/sections/${nextSection.id}/finish`,
+        `/scholarship-exams/students/attempts/${examAttempt.id}/sections/${sectionId}/finish`,
         { method: 'POST' }
       );
       if (data.completed) {
@@ -504,15 +565,29 @@ function StudentPortal() {
         setExamAttempt((current) => ({
           ...current,
           currentSectionId: data.nextSectionId,
-          currentSectionStartedAt: new Date().toISOString(),
+          currentSectionStartedAt: data.currentSectionStartedAt,
+          sectionElapsedSeconds: data.sectionElapsedSeconds,
         }));
-        setQuestionIndex(0);
+        setQuestionIndex(targetQuestionIndex);
+        setQuestionNavigatorOpen(false);
       }
+      return true;
     } catch (finishError) {
       if (!automatic) setError(finishError.message);
+      return false;
     } finally {
       finishInFlight.current = false;
+      setSectionSwitchBusy(false);
     }
+  };
+
+  const selectExamQuestion = async (section, index) => {
+    if (section.id !== examAttempt?.currentSectionId) {
+      await switchSection(section.id, index);
+      return;
+    }
+    setQuestionIndex(index);
+    setQuestionNavigatorOpen(false);
   };
 
   const showResult = async (exam) => {
@@ -689,40 +764,298 @@ function StudentPortal() {
   }
 
   if (page === 'test' && examAttempt && currentSection) {
+    const allQuestions = examAttempt.exam.sections.flatMap((section) => section.questions);
+    const answeredCount = allQuestions.filter((question) => (
+      examAttempt.answers[question.id] !== null && examAttempt.answers[question.id] !== undefined
+    )).length;
+    const markedCount = allQuestions.filter((question) => examAttempt.markedForReview?.[question.id]).length;
+    const sectionDurationSeconds = (currentSection.durationMinutes || examAttempt.exam.durationMinutes) * 60;
     const percent = examAttempt.exam.durationMode === 'per_section'
-      ? Math.max(0, Math.min(100, (remainingSeconds / ((currentSection.durationMinutes || examAttempt.exam.durationMinutes) * 60)) * 100))
+      ? Math.max(0, Math.min(100, (remainingSeconds / Math.max(1, sectionDurationSeconds)) * 100))
       : Math.max(0, Math.min(100, (remainingSeconds / Math.max(1, (new Date(examAttempt.deadlineAt) - new Date(examAttempt.startedAt)) / 1000)) * 100));
-    const chosen = examAttempt.answers[currentQuestion?.id];
+    const questionNumber = examAttempt.exam.sections
+      .slice(0, currentSectionIndex)
+      .reduce((total, section) => total + section.questions.length, 0) + questionIndex + 1;
+    const canSwitchSections = examAttempt.exam.sectionSwitchingEnabled;
+    const renderQuestionNavigator = () => (
+      <div className="space-y-5">
+        {examAttempt.exam.sections.map((section, sectionIndex) => {
+          const sectionAnswered = section.questions.filter((question) => (
+            examAttempt.answers[question.id] !== null && examAttempt.answers[question.id] !== undefined
+          )).length;
+          const sectionLocked = !canSwitchSections && section.id !== currentSection.id;
+          return (
+            <section key={section.id} aria-label={`${section.name}, ${sectionAnswered} of ${section.questions.length} answered`}>
+              <button
+                type="button"
+                disabled={sectionLocked || sectionSwitchBusy || answerBusy}
+                onClick={() => section.id !== currentSection.id && switchSection(section.id, 0)}
+                className="mb-2 flex w-full items-center justify-between gap-2 text-left disabled:cursor-not-allowed"
+              >
+                <span className="truncate text-xs font-extrabold uppercase tracking-wider">{sectionIndex + 1}. {section.name}</span>
+                <span className="shrink-0 text-[11px] font-semibold text-slate-500">{sectionAnswered}/{section.questions.length}</span>
+              </button>
+              <div className="grid grid-cols-5 gap-2 sm:grid-cols-6 lg:grid-cols-5">
+                {section.questions.map((question, index) => {
+                  const answered = examAttempt.answers[question.id] !== null && examAttempt.answers[question.id] !== undefined;
+                  const marked = Boolean(examAttempt.markedForReview?.[question.id]);
+                  const current = section.id === currentSection.id && index === questionIndex;
+                  const status = current ? 'Current' : marked ? 'Marked for review' : answered ? 'Answered' : 'Not answered';
+                  const buttonColor = current
+                    ? 'border-indigo-600 bg-indigo-600 text-white shadow-md shadow-indigo-200/50'
+                    : marked
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 hover:border-amber-400'
+                      : answered
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-emerald-400'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-300 hover:bg-indigo-50';
+                  return (
+                    <button
+                      key={question.id}
+                      type="button"
+                      aria-label={`${section.name}, question ${index + 1}, ${status}`}
+                      aria-pressed={current}
+                      disabled={sectionLocked || sectionSwitchBusy || answerBusy}
+                      onClick={() => selectExamQuestion(section, index)}
+                      className={`exam-palette-button relative grid aspect-square min-h-10 place-items-center rounded-xl border text-sm font-extrabold transition disabled:cursor-not-allowed disabled:opacity-50 ${buttonColor}`}
+                    >
+                      {index + 1}
+                      {marked && <FlagOutlined aria-hidden="true" className={`absolute -right-1 -top-1 text-[10px] ${current ? 'text-amber-300' : 'text-amber-600'}`} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+        <div className="grid grid-cols-2 gap-2 border-t border-slate-200 pt-4 text-[11px] font-semibold text-slate-500">
+          <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-indigo-600" />Current</span>
+          <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-emerald-200" />Answered</span>
+          <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-amber-200" />Review</span>
+          <span className="flex items-center gap-2"><i className="h-3 w-3 rounded border border-slate-300 bg-white" />Unanswered</span>
+        </div>
+      </div>
+    );
     return (
-      <main className="min-h-screen bg-slate-100 pb-10">
-        <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b bg-white px-4 py-3 shadow-sm sm:px-8">
-          <div><p className="m-0 text-xs font-bold uppercase tracking-widest text-indigo-600">Online examination</p><h1 className="m-0 text-lg font-bold text-slate-900">{examAttempt.exam.title}</h1></div>
-          <div className="flex items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 font-mono font-bold text-amber-800"><ClockCircleOutlined /> {remainingLabel(remainingSeconds)}</div>
-        </header>
-        <div className="mx-auto max-w-4xl px-4 pt-6 sm:px-7">
-          <div className="mb-4 flex flex-wrap gap-2">{examAttempt.exam.sections.map((section, index) => <Tag key={section.id} color={section.id === currentSection.id ? 'blue' : 'default'}>{index + 1}. {section.name}</Tag>)}</div>
-          <Progress percent={percent} showInfo={false} status={remainingSeconds < 60 ? 'exception' : 'active'} />
-          <Card className="mt-4 rounded-2xl shadow-sm">
-            <div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="m-0 text-xs font-bold uppercase tracking-widest text-slate-400">Section {currentSectionIndex + 1} of {examAttempt.exam.sections.length}</p><h2 className="m-0 mt-1 text-xl font-bold">{currentSection.name}</h2></div><span className="text-sm text-slate-500">Question {questionIndex + 1} of {currentSection.questions.length}</span></div>
-            {currentQuestion && <>
-              <p className="text-lg font-semibold leading-7 text-slate-800">{currentQuestion.prompt}</p>
-              <Radio.Group value={chosen} onChange={(event) => saveAnswer(currentQuestion, event.target.value)} className="mt-3 flex w-full flex-col gap-3">
-                {currentQuestion.options.map((option, index) => <Radio key={`${currentQuestion.id}-${index}`} value={index} className="!m-0 rounded-xl border border-slate-200 p-4 hover:border-indigo-300">{option}</Radio>)}
-              </Radio.Group>
-            </>}
-            <div className="mt-7 flex flex-wrap items-center justify-between gap-3 border-t pt-5">
-              <Button icon={<ArrowLeftOutlined />} disabled={questionIndex === 0 || answerBusy} onClick={() => setQuestionIndex((value) => Math.max(0, value - 1))}>Previous</Button>
-              <div className="flex flex-wrap gap-2">
-                {questionIndex < currentSection.questions.length - 1
-                  ? <Button type="primary" icon={<ArrowRightOutlined />} iconPosition="end" loading={answerBusy} onClick={() => setQuestionIndex((value) => value + 1)}>Next question</Button>
-                  : currentSectionIndex < examAttempt.exam.sections.length - 1
-                    ? <Button type="primary" icon={<ArrowRightOutlined />} iconPosition="end" onClick={() => finishSection(false)}>Finish section</Button>
-                    : <Button danger type="primary" onClick={submitAttempt}>Submit exam</Button>}
+      <main className={`exam-workspace min-h-screen pb-28 text-slate-800 ${theme === 'dark' ? 'theme-dark' : ''}`}>
+        <header className="exam-header sticky top-0 z-20 border-b border-slate-200 bg-white/95 shadow-sm backdrop-blur">
+          <div className="mx-auto flex min-h-[76px] max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-7">
+            <div className="flex min-w-0 items-center gap-3">
+              <img src={Logo} alt="Marigold School" className="h-11 w-11 shrink-0 rounded-xl bg-white p-1 object-contain shadow-sm" />
+              <div className="min-w-0">
+                <p className="m-0 text-[10px] font-black uppercase tracking-[0.18em] text-indigo-600">MGPS · Scholarship Examination</p>
+                <h1 className="m-0 truncate text-sm font-extrabold text-slate-900 sm:text-base">{examAttempt.exam.title}</h1>
               </div>
             </div>
-          </Card>
-          <p className="mt-3 text-center text-xs text-slate-500">Your answers are saved as you select them. The exam auto-submits when the timer ends.</p>
+            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+              <button type="button" onClick={() => setTestInstructionsOpen(true)} className="exam-header-action hidden items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 transition hover:border-indigo-300 hover:text-indigo-700 sm:flex">
+                <InfoCircleOutlined /> Instructions
+              </button>
+              <div className={`exam-timer flex items-center gap-2 rounded-xl px-3 py-2 font-mono text-sm font-black tabular-nums sm:px-4 sm:text-base ${remainingSeconds <= 300 ? 'timer-urgent' : ''}`}>
+                <ClockCircleOutlined className="text-base" />
+                <span aria-label={`Time remaining ${remainingLabel(remainingSeconds)}`}>{remainingLabel(remainingSeconds)}</span>
+                <span className="hidden text-[10px] font-bold uppercase tracking-wider opacity-70 sm:inline">left</span>
+              </div>
+              <button type="button" aria-label="Review and submit exam" disabled={answerBusy || sectionSwitchBusy} onClick={() => setSubmitConfirmOpen(true)} className="hidden rounded-xl bg-rose-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50 sm:inline-flex">
+                Submit test
+              </button>
+              <button type="button" onClick={() => setTestInstructionsOpen(true)} aria-label="View instructions" className="exam-icon-action grid h-10 w-10 place-items-center rounded-xl border border-slate-200 text-slate-600 sm:hidden">
+                <InfoCircleOutlined />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <div className="mx-auto max-w-[1440px] px-4 pt-5 sm:px-7 sm:pt-7">
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className="m-0 text-xs font-bold text-slate-500">{session.student.className} <span className="px-1.5">·</span> {examAttempt.exam.academicSession}</p>
+              <h2 className="mb-0 mt-1 text-xl font-black tracking-tight text-slate-900 sm:text-2xl">{currentSection.name}</h2>
+              <p className="mb-0 mt-1 text-xs font-semibold text-slate-500">Section {currentSectionIndex + 1} of {examAttempt.exam.sections.length}</p>
+            </div>
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-500">
+              <span className="rounded-lg bg-white px-3 py-2 shadow-sm"><CheckCircleOutlined className="mr-1.5 text-emerald-600" />{answeredCount} answered</span>
+              <span className="rounded-lg bg-white px-3 py-2 shadow-sm"><FlagOutlined className="mr-1.5 text-amber-600" />{markedCount} review</span>
+              <button type="button" onClick={() => setQuestionNavigatorOpen(true)} className="exam-header-action rounded-lg bg-indigo-600 px-3 py-2 text-white shadow-sm transition hover:bg-indigo-700 lg:hidden">Question list</button>
+            </div>
+          </div>
+
+          <nav aria-label="Exam sections" className="exam-section-tabs mb-5 flex gap-2 overflow-x-auto pb-1">
+            {examAttempt.exam.sections.map((section, index) => {
+              const active = section.id === currentSection.id;
+              const locked = !canSwitchSections && !active;
+              const count = section.questions.filter((question) => (
+                examAttempt.answers[question.id] !== null && examAttempt.answers[question.id] !== undefined
+              )).length;
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  disabled={locked || sectionSwitchBusy || answerBusy}
+                  onClick={() => switchSection(section.id, 0)}
+                  aria-current={active ? 'step' : undefined}
+                  className={`exam-section-tab flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs font-extrabold transition sm:px-4 ${active ? 'active' : ''} disabled:cursor-not-allowed disabled:opacity-50`}
+                >
+                  <span className="grid h-6 w-6 place-items-center rounded-lg bg-slate-100 text-[10px]">{index + 1}</span>
+                  <span className="max-w-[150px] truncate">{section.name}</span>
+                  <span className="opacity-60">{count}/{section.questions.length}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <Progress className="exam-progress mb-5" percent={percent} showInfo={false} status={remainingSeconds <= 60 ? 'exception' : 'active'} />
+
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+            <section className="exam-question-card min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-7">
+                <div>
+                  <p className="m-0 text-[10px] font-black uppercase tracking-[0.16em] text-slate-400">Question {questionNumber} <span className="px-1">/</span> {allQuestions.length}</p>
+                  <p className="m-0 mt-1 text-xs font-semibold text-slate-500">Question {questionIndex + 1} of {currentSection.questions.length} in this section</p>
+                </div>
+                {currentQuestion?.marks !== undefined && <span className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-extrabold text-indigo-700">{currentQuestion.marks} mark{currentQuestion.marks === 1 ? '' : 's'}</span>}
+              </div>
+              {currentQuestion && (
+                <div key={currentQuestion.id} className="exam-question-transition px-5 py-6 sm:px-7 sm:py-8">
+                  <h3 className="mb-6 whitespace-pre-wrap text-base font-bold leading-7 text-slate-900 sm:text-lg sm:leading-8">{currentQuestion.prompt}</h3>
+                  <div role="radiogroup" aria-label="Answer choices" className="space-y-3">
+                    {currentQuestion.options.map((option, index) => {
+                      const selected = examAttempt.answers[currentQuestion.id] === index;
+                      return (
+                        <button
+                          key={`${currentQuestion.id}-${index}`}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          disabled={answerBusy}
+                          onClick={() => saveAnswer(currentQuestion, index)}
+                          className={`exam-answer-option flex w-full items-start gap-3 rounded-xl border p-4 text-left transition sm:p-5 ${selected ? 'selected' : ''} disabled:cursor-wait disabled:opacity-70`}
+                        >
+                          <span className={`mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full border text-xs font-black ${selected ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-500'}`}>
+                            {String.fromCharCode(65 + index)}
+                          </span>
+                          <span className="min-w-0 flex-1 whitespace-pre-wrap text-sm font-semibold leading-6">{option}</span>
+                          {selected && <CheckCircleOutlined aria-hidden="true" className="mt-1 shrink-0 text-indigo-600" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={answerBusy || sectionSwitchBusy}
+                        onClick={() => toggleReviewFlag(currentQuestion)}
+                        className={`exam-secondary-action inline-flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-extrabold transition disabled:opacity-50 ${examAttempt.markedForReview?.[currentQuestion.id] ? 'review-active' : ''}`}
+                      >
+                        <FlagOutlined />{examAttempt.markedForReview?.[currentQuestion.id] ? 'Remove review mark' : 'Mark for review'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={answerBusy || examAttempt.answers[currentQuestion.id] === null || examAttempt.answers[currentQuestion.id] === undefined}
+                        onClick={() => clearAnswer(currentQuestion)}
+                        className="exam-secondary-action inline-flex items-center gap-2 rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-bold text-slate-600 transition hover:border-rose-200 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <DeleteOutlined />Clear answer
+                      </button>
+                    </div>
+                    <p aria-live="polite" className="m-0 text-[11px] font-semibold text-slate-400">{answerBusy ? 'Saving…' : 'Answers save automatically'}</p>
+                  </div>
+                  <div className="mt-5 hidden items-center justify-between border-t border-slate-100 pt-5 sm:flex">
+                    <button
+                      type="button"
+                      disabled={questionIndex === 0 || answerBusy || sectionSwitchBusy}
+                      onClick={() => setQuestionIndex((value) => Math.max(0, value - 1))}
+                      className="exam-nav-button inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-extrabold transition hover:border-indigo-300 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ArrowLeftOutlined />Previous
+                    </button>
+                    {questionIndex < currentSection.questions.length - 1 ? (
+                      <button
+                        type="button"
+                        disabled={answerBusy || sectionSwitchBusy}
+                        onClick={() => setQuestionIndex((value) => value + 1)}
+                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        Next question<ArrowRightOutlined />
+                      </button>
+                    ) : currentSectionIndex < examAttempt.exam.sections.length - 1 ? (
+                      <button
+                        type="button"
+                        disabled={answerBusy || sectionSwitchBusy}
+                        onClick={() => finishSection(false)}
+                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        Next section<ArrowRightOutlined />
+                      </button>
+                    ) : (
+                      <button type="button" aria-label="Submit this exam" disabled={answerBusy || sectionSwitchBusy} onClick={() => setSubmitConfirmOpen(true)} className="inline-flex items-center gap-2 rounded-xl bg-rose-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50">
+                        Submit test<CheckOutlined />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <aside className="exam-question-sidebar hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm lg:sticky lg:top-24 lg:block">
+              <div className="mb-4 flex items-center justify-between">
+                <div><h3 className="m-0 text-sm font-black">Question palette</h3><p className="m-0 mt-1 text-[11px] font-semibold text-slate-500">Jump to a question</p></div>
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><BookOutlined /></span>
+              </div>
+              {renderQuestionNavigator()}
+            </aside>
+          </div>
+          <p className="mb-0 mt-5 text-center text-[11px] font-medium text-slate-400">Your exam submits automatically when its timer or scheduled window ends. Do not refresh the page if your connection is interrupted; sign back in to resume.</p>
         </div>
+
+        <div className="exam-mobile-actions fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 px-3 py-3 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur sm:hidden">
+          <div className="mx-auto max-w-lg">
+            <div className="flex items-center gap-2">
+              <button type="button" aria-label="Previous question" disabled={questionIndex === 0 || answerBusy || sectionSwitchBusy} onClick={() => setQuestionIndex((value) => Math.max(0, value - 1))} className="exam-nav-button grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-slate-200 disabled:opacity-40"><ArrowLeftOutlined /></button>
+              <button type="button" onClick={() => setQuestionNavigatorOpen(true)} className="exam-nav-button flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 text-xs font-extrabold"><BookOutlined />Questions {questionNumber}/{allQuestions.length}</button>
+              {questionIndex < currentSection.questions.length - 1 ? (
+                <button type="button" aria-label="Next question" disabled={answerBusy || sectionSwitchBusy} onClick={() => setQuestionIndex((value) => value + 1)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-indigo-600 text-white disabled:opacity-50"><ArrowRightOutlined /></button>
+              ) : currentSectionIndex < examAttempt.exam.sections.length - 1 ? (
+                <button type="button" aria-label="Next section" disabled={answerBusy || sectionSwitchBusy} onClick={() => finishSection(false)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-indigo-600 text-white disabled:opacity-50"><ArrowRightOutlined /></button>
+              ) : (
+                <button type="button" aria-label="Submit test" disabled={answerBusy || sectionSwitchBusy} onClick={() => setSubmitConfirmOpen(true)} className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-rose-600 text-white disabled:cursor-not-allowed disabled:opacity-50"><CheckOutlined /></button>
+              )}
+            </div>
+            <button type="button" aria-label="Review and submit exam" disabled={answerBusy || sectionSwitchBusy} onClick={() => setSubmitConfirmOpen(true)} className="mt-2 w-full rounded-lg py-1 text-[11px] font-extrabold text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50">
+              Review and submit exam
+            </button>
+          </div>
+        </div>
+
+        {questionNavigatorOpen && (
+          <div className="exam-drawer-backdrop fixed inset-0 z-40 lg:hidden" onClick={() => setQuestionNavigatorOpen(false)}>
+            <section role="dialog" aria-modal="true" aria-label="Question navigator" onClick={(event) => event.stopPropagation()} className="exam-question-drawer absolute inset-x-0 bottom-0 max-h-[88vh] overflow-y-auto rounded-t-3xl bg-white p-5 pb-8 shadow-2xl">
+              <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300" />
+              <div className="mb-5 flex items-center justify-between gap-3">
+                <div><h3 className="m-0 text-lg font-black">Question palette</h3><p className="m-0 mt-1 text-xs text-slate-500">{answeredCount} answered · {markedCount} marked for review</p></div>
+                <button type="button" aria-label="Close question navigator" onClick={() => setQuestionNavigatorOpen(false)} className="grid h-10 w-10 place-items-center rounded-xl bg-slate-100"><CloseOutlined /></button>
+              </div>
+              {renderQuestionNavigator()}
+            </section>
+          </div>
+        )}
+
+        <Modal open={testInstructionsOpen} title={<span className="font-black">Exam instructions</span>} onCancel={() => setTestInstructionsOpen(false)} footer={<Button type="primary" onClick={() => setTestInstructionsOpen(false)}>Continue test</Button>}>
+          <div className="whitespace-pre-wrap text-sm leading-6 text-slate-600">{examAttempt.exam.instructions || 'Read each question carefully. Your answers are saved automatically. The exam will submit when the timer or scheduled window ends.'}</div>
+        </Modal>
+        <Modal
+          open={submitConfirmOpen}
+          title={<span className="font-black">Submit this exam?</span>}
+          onCancel={() => setSubmitConfirmOpen(false)}
+          okText="Submit exam"
+          okButtonProps={{ danger: true, loading: submitInFlight.current, disabled: answerBusy || sectionSwitchBusy }}
+          onOk={async () => {
+            setSubmitConfirmOpen(false);
+            await submitAttempt();
+          }}
+        >
+          <p className="text-sm leading-6 text-slate-600">You have answered <strong>{answeredCount} of {allQuestions.length}</strong> questions. {allQuestions.length - answeredCount > 0 ? `${allQuestions.length - answeredCount} ${allQuestions.length - answeredCount === 1 ? 'question is' : 'questions are'} unanswered. ` : ''}{markedCount > 0 ? `${markedCount} ${markedCount === 1 ? 'question is' : 'questions are'} marked for review. ` : ''}Once submitted, you cannot change your answers.</p>
+        </Modal>
         <Modal open={Boolean(error)} title="Exam update" onCancel={() => setError('')} footer={<Button type="primary" onClick={() => setError('')}>Continue</Button>}>{error}</Modal>
       </main>
     );
