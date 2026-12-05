@@ -9,6 +9,7 @@ import ScholarshipStudent from '../models/ScholarshipStudent.js';
 import { isMongoConnected } from '../db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { createPasswordHash, verifyPassword } from '../utils/identity.js';
+import { saveScholarshipStudentSession } from '../utils/scholarshipSession.js';
 import {
   isScholarshipResultReleased,
   scoreScholarshipAttempt,
@@ -234,11 +235,16 @@ router.post('/students/signup', signupLimiter, async (request, response) => {
         enrollmentNumber,
         passwordHash,
       });
-      request.session.scholarshipStudent = { familyId, enrollmentNumber };
-      response.status(201).json({
-        student: safeStudent(student),
-        siblings: [safeStudent(student)],
-      });
+      saveScholarshipStudentSession(
+        request,
+        response,
+        { familyId, enrollmentNumber },
+        {
+          student: safeStudent(student),
+          siblings: [safeStudent(student)],
+        },
+        201
+      );
       return;
     } catch (error) {
       if (error.code !== 11000) throw error;
@@ -298,15 +304,19 @@ router.post('/students/login', loginLimiter, async (request, response) => {
     response.status(400).json({ message: 'Choose a valid enrollment number for this family account.' });
     return;
   }
-  request.session.scholarshipStudent = {
-    familyId,
-    enrollmentNumber: selected?.enrollmentNumber || '',
-  };
-  response.json({
-    student: selected ? safeStudent(selected) : null,
-    siblings: members.map(safeStudent),
-    requiresStudentSelection: !selected,
-  });
+  saveScholarshipStudentSession(
+    request,
+    response,
+    {
+      familyId,
+      enrollmentNumber: selected?.enrollmentNumber || '',
+    },
+    {
+      student: selected ? safeStudent(selected) : null,
+      siblings: members.map(safeStudent),
+      requiresStudentSelection: !selected,
+    }
+  );
 });
 
 router.get('/students/session', async (request, response) => {
@@ -342,8 +352,12 @@ router.post('/students/select', async (request, response) => {
     response.status(404).json({ message: 'Student account not found in this family.' });
     return;
   }
-  request.session.scholarshipStudent.enrollmentNumber = enrollmentNumber;
-  response.json({ student: safeStudent(student) });
+  saveScholarshipStudentSession(
+    request,
+    response,
+    { familyId, enrollmentNumber },
+    { student: safeStudent(student) }
+  );
 });
 
 router.post('/students/logout', (request, response, next) => {
