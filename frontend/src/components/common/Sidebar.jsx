@@ -40,6 +40,7 @@ import {
   History,
   Package,
   Send,
+  ShieldCheck,
 } from 'lucide-react';
 import Logo from '../../assets/logo.png';
 
@@ -90,6 +91,7 @@ const Sidebar = ({ currentActive, onPageChange, role = 'admin', session }) => {
     { name: 'Application', icon: FileText },
     { name: 'Assignment', icon: ClipboardList },
     { name: 'Attendance', icon: CheckSquare },
+    { name: 'Face Registration', icon: ShieldCheck },
     { name: 'Admin Management', icon: UserCheck },
     {
       name: 'WhatsApp Desk',
@@ -196,6 +198,7 @@ const Sidebar = ({ currentActive, onPageChange, role = 'admin', session }) => {
     { name: 'Application', icon: FileText },
     { name: 'Assignment', icon: ClipboardList },
     { name: 'Attendance', icon: CheckSquare },
+    { name: 'Face Registration', icon: ShieldCheck },
     {
       name: 'Class Desk',
       icon: Layers,
