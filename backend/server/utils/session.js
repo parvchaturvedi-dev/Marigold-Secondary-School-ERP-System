@@ -4,6 +4,12 @@ import { randomBytes } from 'node:crypto';
 import { getPostgresPool } from '../db.js';
 
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+export const ERP_SESSION_COOKIE = 'mgps_erp_sid';
+export const SCHOLARSHIP_SESSION_COOKIE = 'mgps_scholarship_sid';
+
+export const isScholarshipStudentSessionPath = (path = '') =>
+  path === '/api/scholarship-exams/students' ||
+  path.startsWith('/api/scholarship-exams/students/');
 
 const isProductionLike = () =>
   process.env.NODE_ENV === 'production' ||
@@ -24,7 +30,7 @@ const getSessionSecret = () => {
   return fallbackSecret;
 };
 
-export const createSessionMiddleware = () => {
+export const createSessionMiddleware = (name = ERP_SESSION_COOKIE) => {
   const productionLike = isProductionLike();
   const cookie = {
     httpOnly: true,
@@ -35,7 +41,7 @@ export const createSessionMiddleware = () => {
   };
 
   const baseOptions = {
-    name: 'mgps_erp_sid',
+    name,
     secret: getSessionSecret(),
     resave: false,
     saveUninitialized: false,

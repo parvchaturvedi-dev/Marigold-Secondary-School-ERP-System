@@ -47,7 +47,11 @@ import User from './models/User.js';
 import { needsPasswordChange } from './utils/passwordPolicy.js';
 import { createCorsOriginPolicy } from './utils/corsPolicy.js';
 import { realtimeRoleRoom, setRealtimeServer, trackRealtimeSocket } from './realtime.js';
-import { createSessionMiddleware } from './utils/session.js';
+import {
+  createSessionMiddleware,
+  isScholarshipStudentSessionPath,
+  SCHOLARSHIP_SESSION_COOKIE,
+} from './utils/session.js';
 import { startBrevoOutboxWorker } from './utils/mailer.js';
 
 const app = express();
@@ -68,6 +72,7 @@ const corsOrigin = (origin, callback) => {
 };
 
 const sessionMiddleware = createSessionMiddleware();
+const scholarshipStudentSessionMiddleware = createSessionMiddleware(SCHOLARSHIP_SESSION_COOKIE);
 const corsMiddleware = cors({
   origin: corsOrigin,
   credentials: true,
@@ -89,7 +94,12 @@ app.set('trust proxy', 1);
 app.use(compression());
 app.use(corsMiddleware);
 app.options(/.*/, corsMiddleware);
-app.use(sessionMiddleware);
+app.use((request, response, next) => {
+  const middleware = isScholarshipStudentSessionPath(request.path)
+    ? scholarshipStudentSessionMiddleware
+    : sessionMiddleware;
+  middleware(request, response, next);
+});
 // 25mb so base64 document/photo payloads inside master-data blobs (e.g. the
 // student roster with attached documents) aren't rejected as "payload too large"
 // on save. Note: a single Mongo document still caps at 16MB — large binary

@@ -18,6 +18,10 @@ export const saveScholarshipStudentSession = (
       return;
     }
 
+    console.info('[scholarship-session] Student session persisted', {
+      hasSessionId: Boolean(request.sessionID),
+      hasSelectedEnrollment: Boolean(scholarshipStudent.enrollmentNumber),
+    });
     response.status(statusCode).json(payload);
   });
 };

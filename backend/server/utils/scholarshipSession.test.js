@@ -9,6 +9,7 @@ test('waits for scholarship session persistence before returning login data', ()
   const sessionData = { familyId: 'family-1', enrollmentNumber: 'MGPS-SCH-26-123456' };
   const payload = { student: { enrollmentNumber: sessionData.enrollmentNumber } };
   const request = {
+    sessionID: 'test-session-id',
     session: {
       save(callback) {
         saveCallback = callback;

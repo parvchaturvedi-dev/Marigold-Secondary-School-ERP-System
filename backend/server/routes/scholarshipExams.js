@@ -98,6 +98,15 @@ const familyStudents = (familyId) =>
 const requireScholarshipStudent = async (request, response, next) => {
   const auth = request.session?.scholarshipStudent;
   if (!auth?.familyId || !auth?.enrollmentNumber) {
+    const hasSessionCookie = String(request.headers.cookie || '')
+      .split(';')
+      .some((cookie) => cookie.trim().startsWith('mgps_scholarship_sid='));
+    console.warn('[scholarship-session] Student request has no active student session', {
+      hasSessionCookie,
+      sessionIsNew: request.session?.isNew ?? null,
+      hasFamilySession: Boolean(auth?.familyId),
+      hasSelectedEnrollment: Boolean(auth?.enrollmentNumber),
+    });
     response.status(401).json({ message: 'Sign in to your exam account.' });
     return;
   }
