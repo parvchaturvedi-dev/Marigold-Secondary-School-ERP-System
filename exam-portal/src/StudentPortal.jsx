@@ -1,6 +1,6 @@
 import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Form, Input, Modal, Progress, Radio, Select, Spin, Tag } from 'antd';
-import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, ClockCircleOutlined, FileTextOutlined, LockOutlined, LogoutOutlined, PlusOutlined, SafetyCertificateOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, CheckOutlined, ClockCircleOutlined, FileTextOutlined, LockOutlined, LogoutOutlined, PlusOutlined, SafetyCertificateOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { apiRequest } from './api.js';
 import Logo from '../../frontend/src/assets/logo.png';
@@ -8,6 +8,11 @@ import Logo from '../../frontend/src/assets/logo.png';
 const formatDate = (value) => (value ? dayjs(value).format('DD MMM YYYY, h:mm A') : 'Not scheduled');
 const remainingLabel = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 const initialForm = { name: '', className: '', email: '', mobile: '', guardianName: '', password: '' };
+const signupSteps = [
+  { title: 'Student', description: 'Student details', fields: ['name', 'className'] },
+  { title: 'Guardian', description: 'Parent or guardian contact', fields: ['guardianName', 'mobile', 'email'] },
+  { title: 'Password', description: 'Secure your account', fields: ['password'] },
+];
 
 function AuthField({ icon: Icon, children, ...inputProps }) {
   return (
@@ -15,6 +20,126 @@ function AuthField({ icon: Icon, children, ...inputProps }) {
       {Icon && <Icon className="mr-3 shrink-0 text-lg text-slate-400" />}
       {cloneElement(children, inputProps)}
     </div>
+  );
+}
+
+function StudentSignupForm({ classes, busy, onSignup }) {
+  const [form] = Form.useForm();
+  const [step, setStep] = useState(0);
+  const [values, setValues] = useState(initialForm);
+  const [stepError, setStepError] = useState('');
+
+  const advance = async () => {
+    try {
+      const stepValues = await form.validateFields(signupSteps[step].fields);
+      setValues((current) => ({ ...current, ...stepValues }));
+      setStepError('');
+      setStep((current) => Math.min(current + 1, signupSteps.length - 1));
+    } catch (validationError) {
+      if (!validationError?.errorFields) {
+        setStepError('Unable to validate your details. Please try again.');
+      }
+    }
+  };
+
+  return (
+    <Form
+      form={form}
+      layout="vertical"
+      className="mt-5"
+      initialValues={initialForm}
+      onValuesChange={(changedValues) => setValues((current) => ({ ...current, ...changedValues }))}
+      onFinish={(formValues) => onSignup({ ...values, ...formValues })}
+      requiredMark={false}
+      preserve
+    >
+      <ol aria-label="Registration progress" className="mb-6 grid grid-cols-3 gap-2">
+        {signupSteps.map((signupStep, index) => {
+          const complete = index < step;
+          const active = index === step;
+          return (
+            <li key={signupStep.title} aria-current={active ? 'step' : undefined} className="text-center">
+              <div className="flex items-center">
+                {index > 0 && <div className={`h-0.5 flex-1 ${complete || active ? 'bg-indigo-600' : 'bg-slate-200'}`} />}
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-bold ${
+                  complete || active ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-500'
+                }`}>
+                  {complete ? <CheckOutlined /> : index + 1}
+                </span>
+                {index < signupSteps.length - 1 && <div className={`h-0.5 flex-1 ${complete ? 'bg-indigo-600' : 'bg-slate-200'}`} />}
+              </div>
+              <span className={`mt-2 block text-[11px] font-bold ${active ? 'text-indigo-700' : 'text-slate-500'}`}>{signupStep.title}</span>
+            </li>
+          );
+        })}
+      </ol>
+      <div aria-live="polite" className="mb-4 flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5">
+        <span className="text-xs font-bold text-slate-700">{signupSteps[step].description}</span>
+        <span className="text-[11px] font-semibold text-slate-500">Step {step + 1} of {signupSteps.length}</span>
+      </div>
+
+      <div aria-hidden={step !== 0} style={{ display: step === 0 ? undefined : 'none' }}>
+        <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Student Full Name</span>} name="name" rules={[{ required: true, min: 2, message: 'Enter the student’s full name.' }]}>
+          <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={120} autoComplete="name" placeholder="Enter full name" className="!px-0 !font-semibold" /></AuthField>
+        </Form.Item>
+        <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Class</span>} name="className" rules={[{ required: true, message: 'Choose the student’s class.' }]}>
+          <Select size="large" options={classes} placeholder="Choose class" />
+        </Form.Item>
+      </div>
+
+      <div aria-hidden={step !== 1} style={{ display: step === 1 ? undefined : 'none' }}>
+        <div className="grid gap-x-3 sm:grid-cols-2">
+          <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Parent / Guardian Name</span>} name="guardianName">
+            <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={120} autoComplete="name" placeholder="Guardian name" className="!px-0 !font-semibold" /></AuthField>
+          </Form.Item>
+          <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Mobile Number</span>} name="mobile" rules={[{ required: true, message: 'Enter a mobile number.' }]}>
+            <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={20} autoComplete="tel" placeholder="Mobile number" className="!px-0 !font-semibold" /></AuthField>
+          </Form.Item>
+        </div>
+        <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Parent / Guardian Email</span>} name="email" rules={[{ required: true, type: 'email', message: 'Enter a valid email address.' }]}>
+          <AuthField icon={UserOutlined}><Input variant="borderless" size="large" type="email" autoComplete="email" placeholder="Email address" className="!px-0 !font-semibold" /></AuthField>
+        </Form.Item>
+      </div>
+
+      <div aria-hidden={step !== 2} style={{ display: step === 2 ? undefined : 'none' }}>
+        <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
+          <p className="mb-1 font-bold text-slate-800">{values.name || 'Student'} · {values.className || 'Class'}</p>
+          <p className="m-0 text-xs text-slate-500">{values.email || 'Parent email'} · {values.mobile || 'Mobile number'}</p>
+        </div>
+        <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Create Password</span>} name="password" rules={[{ required: true, min: 8, message: 'Password must be at least 8 characters.' }]}>
+          <AuthField icon={LockOutlined}><Input.Password variant="borderless" size="large" autoComplete="new-password" placeholder="Minimum 8 characters" className="!px-0 !font-semibold" /></AuthField>
+        </Form.Item>
+        <p className="-mt-2 mb-4 text-xs text-slate-500">Use at least 8 characters. You can sign in later with your email, mobile number, or enrollment number.</p>
+      </div>
+
+      {stepError && <p role="alert" className="mb-3 text-xs font-semibold text-rose-700">{stepError}</p>}
+      <div className="mt-2 flex gap-3">
+        {step > 0 && (
+          <Button size="large" icon={<ArrowLeftOutlined />} onClick={() => setStep((current) => Math.max(current - 1, 0))} className="!h-12 !font-bold">
+            Back
+          </Button>
+        )}
+        {step < signupSteps.length - 1 ? (
+          <Button
+            type="primary"
+            size="large"
+            block
+            icon={<ArrowRightOutlined />}
+            iconPlacement="end"
+            disabled={!classes.length || busy}
+            onClick={advance}
+            className="!h-12 !border-0 !bg-[#17191b] !font-bold !uppercase !tracking-wider shadow-lg hover:!bg-[#25282b]"
+          >
+            Continue
+          </Button>
+        ) : (
+          <Button type="primary" htmlType="submit" size="large" block loading={busy} className="!h-12 !border-0 !bg-[#17191b] !font-bold !uppercase !tracking-wider shadow-lg hover:!bg-[#25282b]">
+            Create Student Account
+          </Button>
+        )}
+      </div>
+      {!classes.length && <p className="mt-3 text-xs font-semibold text-amber-700">Registrations are not open yet. Please check with your school.</p>}
+    </Form>
   );
 }
 
@@ -417,7 +542,7 @@ function StudentPortal() {
             <p className="text-xs font-bold uppercase tracking-wide text-slate-700">{signup ? 'New Student Registration' : 'Student Access'}</p>
             <h3 className="mt-1 text-xl font-black tracking-tight text-slate-900">{signup ? 'Create your exam account' : 'Sign in to continue'}</h3>
             <p className="mt-1 text-sm font-medium leading-relaxed text-slate-500">
-              {signup ? 'Enter your details to create a student account. Your enrollment number will appear after signup.' : 'Use your email, mobile number, or enrollment number.'}
+              {signup ? 'Complete three quick steps. Your enrollment number will appear after signup.' : 'Use your email, mobile number, or enrollment number.'}
             </p>
             {error && (
               <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-xs font-semibold text-rose-800 shadow-sm">
@@ -426,32 +551,7 @@ function StudentPortal() {
               </div>
             )}
             {signup ? (
-              <Form layout="vertical" className="mt-5" initialValues={initialForm} onFinish={onSignup} requiredMark={false}>
-                <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Student Full Name</span>} name="name" rules={[{ required: true, min: 2, message: 'Enter the student’s full name.' }]}>
-                  <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={120} autoComplete="name" placeholder="Enter full name" className="!px-0 !font-semibold" /></AuthField>
-                </Form.Item>
-                <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Class</span>} name="className" rules={[{ required: true, message: 'Choose the student’s class.' }]}>
-                  <Select size="large" options={classes} placeholder="Choose class" />
-                </Form.Item>
-                <div className="grid gap-x-3 sm:grid-cols-2">
-                  <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Parent / Guardian Name</span>} name="guardianName">
-                    <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={120} autoComplete="name" placeholder="Guardian name" className="!px-0 !font-semibold" /></AuthField>
-                  </Form.Item>
-                  <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Mobile Number</span>} name="mobile" rules={[{ required: true, message: 'Enter a mobile number.' }]}>
-                    <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={20} autoComplete="tel" placeholder="Mobile number" className="!px-0 !font-semibold" /></AuthField>
-                  </Form.Item>
-                </div>
-                <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Parent / Guardian Email</span>} name="email" rules={[{ required: true, type: 'email', message: 'Enter a valid email address.' }]}>
-                  <AuthField icon={UserOutlined}><Input variant="borderless" size="large" type="email" autoComplete="email" placeholder="Email address" className="!px-0 !font-semibold" /></AuthField>
-                </Form.Item>
-                <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Create Password</span>} name="password" rules={[{ required: true, min: 8, message: 'Password must be at least 8 characters.' }]}>
-                  <AuthField icon={LockOutlined}><Input.Password variant="borderless" size="large" autoComplete="new-password" placeholder="Minimum 8 characters" className="!px-0 !font-semibold" /></AuthField>
-                </Form.Item>
-                <Button type="primary" htmlType="submit" size="large" block loading={busy} disabled={!classes.length} className="!mt-1 !h-14 !border-0 !bg-[#17191b] !font-bold !uppercase !tracking-wider shadow-lg hover:!bg-[#25282b]">
-                  Create Student Account
-                </Button>
-                {!classes.length && <p className="mt-3 text-xs font-semibold text-amber-700">Registrations are not open yet. Please check with your school.</p>}
-              </Form>
+              <StudentSignupForm classes={classes} busy={busy} onSignup={onSignup} />
             ) : (
               <Form layout="vertical" className="mt-6" onFinish={onLogin} requiredMark={false}>
                 <Form.Item

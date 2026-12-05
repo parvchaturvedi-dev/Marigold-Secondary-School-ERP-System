@@ -40,3 +40,5 @@ release/
 *.sln
 *.sw?
 .neon
+.vercel
+.env.local
