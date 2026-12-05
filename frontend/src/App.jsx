@@ -28,6 +28,10 @@ import Login from './pages/Auth/Login';
 import AuroraBackground from './components/common/AuroraBackground';
 import { portalRoutes } from './routes/portalRoutes';
 
+const StaffAttendanceVerificationPage = React.lazy(
+  () => import('./pages/common/StaffAttendanceVerification')
+);
+
 const portalLayouts = {
   admin: AdminLayout,
   clerk: ClerkLayout,
@@ -219,6 +223,7 @@ function PasswordChangeGate({ session, onPasswordChanged, onLogout }) {
             <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">Current Password</span>
             <input
               type="password"
+              autoComplete="current-password"
               required
               value={currentPassword}
               onChange={(event) => setCurrentPassword(event.target.value)}
@@ -229,6 +234,7 @@ function PasswordChangeGate({ session, onPasswordChanged, onLogout }) {
             <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">New Password</span>
             <input
               type="password"
+              autoComplete="new-password"
               required
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
@@ -239,6 +245,7 @@ function PasswordChangeGate({ session, onPasswordChanged, onLogout }) {
             <span className="text-[10px] font-black uppercase tracking-wider text-neutral-400">Confirm Password</span>
             <input
               type="password"
+              autoComplete="new-password"
               required
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
@@ -508,6 +515,14 @@ function AppRoutes() {
     <Routes>
       <Route path="/" element={<Navigate to={homePath} replace />} />
       <Route path="/login" element={<LoginRoute session={session} onLoginSuccess={handleLoginSuccess} />} />
+      <Route
+        path="/staff-attendance/verify"
+        element={(
+          <Suspense fallback={<div className="p-6 text-center text-sm font-bold text-slate-600">Loading verification...</div>}>
+            <StaffAttendanceVerificationPage />
+          </Suspense>
+        )}
+      />
       <Route
         path="/admin/*"
         element={<ProtectedPortal allowedRole="admin" session={session} onLogout={handleLogout} onStudentChange={handleStudentChange} onPasswordChanged={handlePasswordChanged} />}

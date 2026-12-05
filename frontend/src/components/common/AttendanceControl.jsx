@@ -4,7 +4,9 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Clock3,
+  KeyRound,
   LocateFixed,
   MapPin,
   RefreshCcw,
@@ -21,6 +23,7 @@ import { apiFetch, authFetch } from './api';
 import StaffAttendanceReport from './StaffAttendanceReport';
 import {
   clockAttendance,
+  issueAttendanceOverrideToken,
   saveAttendanceSettings,
   saveStudentAttendanceBatch,
   useAttendanceOverview,
@@ -56,6 +59,7 @@ const TAB_DEFS = {
 };
 
 const ATTENDANCE_TIMEZONE = 'Asia/Kolkata';
+const normalizeClassName = (value) => String(value || '').trim().toLowerCase();
 const toLocalKey = (date, timezone = ATTENDANCE_TIMEZONE) => {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone || ATTENDANCE_TIMEZONE,
@@ -98,6 +102,9 @@ const AttendanceControl = ({ role = 'admin' }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [draftStatus, setDraftStatus] = useState({});
   const [message, setMessage] = useState('');
+  const [overrideTeacherUsername, setOverrideTeacherUsername] = useState('');
+  const [overrideTokenResult, setOverrideTokenResult] = useState(null);
+  const [issuingOverrideToken, setIssuingOverrideToken] = useState(false);
   const [gpsState, setGpsState] = useState({ checking: false, allowed: false, text: 'GPS not checked', coords: null });
   const [settingsDraft, setSettingsDraft] = useState({
     presentUntil: '08:30',
@@ -133,10 +140,28 @@ const AttendanceControl = ({ role = 'admin' }) => {
         : [...new Set((overview?.roster || []).map((student) => student.className).filter(Boolean))],
     [masterData.classNames, overview?.roster]
   );
+  const classTeacherOptions = useMemo(
+    () =>
+      masterData.teachers.filter(
+        (teacher) =>
+          teacher.isClassTeacher === 'Yes' &&
+          normalizeClassName(teacher.assignedClassTeacherFor) === normalizeClassName(selectedClass)
+      ),
+    [masterData.teachers, selectedClass]
+  );
 
   useEffect(() => {
     if (!selectedClass && classNames[0]) setSelectedClass(classNames[0]);
   }, [classNames, selectedClass]);
+
+  useEffect(() => {
+    const usernames = classTeacherOptions.map((teacher) =>
+      String(teacher.username || teacher.id || teacher.empId || '').toUpperCase()
+    );
+    if (!usernames.includes(overrideTeacherUsername)) {
+      setOverrideTeacherUsername(usernames[0] || '');
+    }
+  }, [classTeacherOptions, overrideTeacherUsername]);
 
   useEffect(() => {
     if (!overview?.settings) return;
@@ -266,6 +291,34 @@ const AttendanceControl = ({ role = 'admin' }) => {
       reload();
     } catch (saveError) {
       setMessage(saveError.message);
+    }
+  };
+
+  const issueOverrideToken = async () => {
+    setIssuingOverrideToken(true);
+    setOverrideTokenResult(null);
+    try {
+      const result = await issueAttendanceOverrideToken({
+        teacherUsername: overrideTeacherUsername,
+        className: selectedClass,
+        attendanceDate,
+      });
+      setOverrideTokenResult(result);
+      setMessage(result.message || 'One-time override token issued.');
+    } catch (issueError) {
+      setMessage(issueError.message);
+    } finally {
+      setIssuingOverrideToken(false);
+    }
+  };
+
+  const copyOverrideToken = async () => {
+    if (!overrideTokenResult?.token) return;
+    try {
+      await navigator.clipboard.writeText(overrideTokenResult.token);
+      setMessage('Override token copied. Share it privately with the selected teacher.');
+    } catch (copyError) {
+      setMessage(`Could not copy token: ${copyError.message}`);
     }
   };
 
@@ -546,7 +599,7 @@ const AttendanceControl = ({ role = 'admin' }) => {
             onRemoveOffDay={removeOffDay}
           />
           <SessionHolidayPanel
-            title="Teachers (Staff)"
+            title="All Staff (teachers, employees, clerks)"
             scope="teacher"
             start={settingsDraft.teacherSessionStart}
             end={settingsDraft.teacherSessionEnd}
@@ -569,6 +622,103 @@ const AttendanceControl = ({ role = 'admin' }) => {
         <button type="button" onClick={saveSettings} className="h-11 px-5 rounded-2xl btn-primary text-xs font-black inline-flex items-center gap-2">
           <Save className="w-4 h-4" /> Save Session & Holidays
         </button>
+      </section>
+
+      <section className="glass-card rounded-3xl p-5 space-y-4">
+        <div>
+          <h3 className="text-sm font-black flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-amber-700" /> Historical Attendance Approval
+          </h3>
+          <p className="mt-1 text-[10px] font-bold text-slate-500">
+            Issue a one-time token for the selected class teacher, class, and past date. It expires in 15 minutes.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+          <label className="glass-soft rounded-2xl p-3 text-xs font-black">
+            Class
+            <select
+              value={selectedClass}
+              onChange={(event) => {
+                setSelectedClass(event.target.value);
+                setOverrideTokenResult(null);
+              }}
+              className="mt-2 h-9 w-full rounded-xl bg-white/70 px-2 outline-none"
+            >
+              {classNames.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
+          <label className="glass-soft rounded-2xl p-3 text-xs font-black">
+            Class teacher
+            <select
+              value={overrideTeacherUsername}
+              onChange={(event) => {
+                setOverrideTeacherUsername(event.target.value);
+                setOverrideTokenResult(null);
+              }}
+              className="mt-2 h-9 w-full rounded-xl bg-white/70 px-2 outline-none"
+              disabled={!classTeacherOptions.length}
+            >
+              {classTeacherOptions.map((teacher) => {
+                const username = String(teacher.username || teacher.id || teacher.empId || '').toUpperCase();
+                return (
+                  <option key={username} value={username}>
+                    {teacher.name || username} ({username})
+                  </option>
+                );
+              })}
+              {!classTeacherOptions.length && <option value="">No class teacher assigned</option>}
+            </select>
+          </label>
+          <label className="glass-soft rounded-2xl p-3 text-xs font-black">
+            Attendance date
+            <input
+              type="date"
+              value={attendanceDate}
+              max={todayKey()}
+              onChange={(event) => {
+                setAttendanceDate(event.target.value);
+                setOverrideTokenResult(null);
+              }}
+              className="mt-2 h-9 w-full rounded-xl bg-white/70 px-2 font-mono outline-none"
+            />
+          </label>
+        </div>
+        <button
+          type="button"
+          onClick={issueOverrideToken}
+          disabled={
+            issuingOverrideToken ||
+            !selectedClass ||
+            !overrideTeacherUsername ||
+            !attendanceDate ||
+            attendanceDate >= todayKey()
+          }
+          className="h-10 rounded-2xl btn-primary px-4 text-xs font-black disabled:opacity-40"
+        >
+          {issuingOverrideToken ? 'Issuing…' : 'Issue one-time token'}
+        </button>
+        {overrideTokenResult?.token && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <p className="text-[10px] font-black uppercase text-amber-800">
+              Share this token privately. It can be used once until {new Date(overrideTokenResult.expiresAt).toLocaleTimeString()}.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <input
+                readOnly
+                value={overrideTokenResult.token}
+                aria-label="One-time attendance override token"
+                className="min-w-0 flex-1 rounded-xl border border-amber-200 bg-white px-3 py-2 font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={copyOverrideToken}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-amber-700 px-3 text-xs font-black text-white"
+              >
+                <Copy className="h-4 w-4" /> Copy
+              </button>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );
@@ -752,7 +902,7 @@ const MyAttendancePanel = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action,
-          source: 'self',
+          source: 'self-service',
           requiresGeofence: true,
           deviceId: localStorage.getItem('mgps_device_id') || navigator.userAgent,
           deviceType: navigator.userAgent,

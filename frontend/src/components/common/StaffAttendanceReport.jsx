@@ -8,10 +8,12 @@ import {
   Download,
   GraduationCap,
   Loader2,
+  QrCode,
   Search,
   UserRound,
   UsersRound,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { apiFetch } from './api';
 import { useMongoState } from './mongoState';
 
@@ -83,6 +85,7 @@ const normaliseStaff = (list, fallbackRole) =>
       return {
         entityId: String(id),
         attendanceEntityId: String(entry.username || id),
+        entityType: fallbackRole.toLowerCase(),
         displayName: name,
         role: entry.role || fallbackRole,
         designation: String(entry.designation || entry.role || fallbackRole).trim(),
@@ -99,6 +102,12 @@ const StaffAttendanceReport = () => {
 
   const [search, setSearch] = useState('');
   const [selectedStaff, setSelectedStaff] = useState(null); // { entityId, displayName, role }
+  const [registeredFaceKeys, setRegisteredFaceKeys] = useState(() => new Set());
+  const [faceStatusError, setFaceStatusError] = useState('');
+  const [issuingFor, setIssuingFor] = useState('');
+  const [issueError, setIssueError] = useState('');
+  const [issuedQr, setIssuedQr] = useState(null);
+  const [qrSecondsLeft, setQrSecondsLeft] = useState(0);
 
   const staffList = useMemo(() => {
     const merged = [
@@ -122,6 +131,83 @@ const StaffAttendanceReport = () => {
       `${person.displayName} ${person.designation} ${person.entityId}`.toLowerCase().includes(term)
     );
   }, [staffList, search]);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch('/attendance/face-templates')
+      .then((result) => {
+        if (!active) return;
+        const keys = new Set(
+          (result.staff || [])
+            .filter((person) => person.faceRegistered)
+            .map((person) => `${person.entityType}:${person.entityId}`)
+        );
+        setRegisteredFaceKeys(keys);
+      })
+      .catch((error) => {
+        if (active) setFaceStatusError(error.message || 'Could not load face-registration status.');
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!issuedQr?.expiresAt) return undefined;
+    const updateCountdown = () => {
+      const seconds = Math.max(0, Math.ceil((new Date(issuedQr.expiresAt).getTime() - Date.now()) / 1000));
+      setQrSecondsLeft(seconds);
+      if (seconds === 0) setIssuedQr(null);
+    };
+    updateCountdown();
+    const timer = window.setInterval(updateCountdown, 1000);
+    return () => window.clearInterval(timer);
+  }, [issuedQr]);
+
+  const issueStaffQr = async (person, action) => {
+    const entityType = person.entityType;
+    const entityId = person.attendanceEntityId || person.entityId;
+    const issueKey = `${entityType}:${entityId}:${action}`;
+    setIssuingFor(issueKey);
+    setIssueError('');
+    try {
+      const issued = await apiFetch('/attendance/staff-challenges', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entityType, entityId, action }),
+      });
+      const url = `${window.location.origin}/staff-attendance/verify#${issued.token}`;
+      const dataUrl = await QRCode.toDataURL(url, {
+        errorCorrectionLevel: 'M',
+        margin: 2,
+        width: 280,
+      });
+      setIssuedQr({
+        dataUrl,
+        token: issued.token,
+        expiresAt: issued.expiresAt,
+        displayName: issued.displayName || person.displayName,
+        action,
+      });
+    } catch (error) {
+      setIssueError(error.message || 'Could not generate attendance QR.');
+    } finally {
+      setIssuingFor('');
+    }
+  };
+
+  const closeIssuedQr = async () => {
+    const activeQr = issuedQr;
+    setIssuedQr(null);
+    if (!activeQr?.token || qrSecondsLeft <= 0) return;
+    try {
+      await apiFetch('/attendance/staff-challenges/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: activeQr.token }),
+      });
+    } catch (error) {
+      setIssueError(`Could not revoke the closed QR; it remains valid until expiry. ${error.message}`);
+    }
+  };
 
   if (selectedStaff) {
     return <StaffReportView staff={selectedStaff} onBack={() => setSelectedStaff(null)} />;
@@ -151,6 +237,17 @@ const StaffAttendanceReport = () => {
         </div>
       </div>
 
+      {faceStatusError && (
+        <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+          {faceStatusError}
+        </p>
+      )}
+      {issueError && (
+        <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+          {issueError}
+        </p>
+      )}
+
       {filteredStaff.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white/40 px-4 py-10 text-center">
           <UsersRound className="w-8 h-8 text-slate-300 mx-auto" />
@@ -162,30 +259,93 @@ const StaffAttendanceReport = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredStaff.map((person) => {
             const isTeacher = String(person.role).toLowerCase().includes('teacher');
+            const entityType = person.entityType;
+            const entityId = person.attendanceEntityId || person.entityId;
+            const isFaceRegistered = registeredFaceKeys.has(`${entityType}:${entityId}`);
+            const isIssuing = (action) => issuingFor === `${entityType}:${entityId}:${action}`;
             return (
-              <button
+              <article
                 key={person.entityId || person.displayName}
-                type="button"
-                onClick={() => setSelectedStaff(person)}
-                className="glass-card glass-hover rounded-3xl p-4 text-left flex items-center gap-3 group transition-all"
+                className="glass-card glass-hover rounded-3xl p-4 flex flex-col gap-3 transition-all"
               >
-                <div className="w-11 h-11 shrink-0 rounded-2xl bg-white/60 border border-white/80 flex items-center justify-center text-sm font-black text-emerald-700">
-                  {person.displayName.charAt(0).toUpperCase()}
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="w-11 h-11 shrink-0 rounded-2xl bg-white/60 border border-white/80 flex items-center justify-center text-sm font-black text-emerald-700">
+                    {person.displayName.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <span className="font-mono text-[9px] bg-indigo-50/60 px-2 py-0.5 rounded border border-white/70 uppercase font-bold text-slate-600">
+                      {person.entityId || '—'}
+                    </span>
+                    <h4 className="text-sm font-black text-slate-900 truncate mt-1">{person.displayName}</h4>
+                    <p className="text-[10px] font-bold text-slate-500 flex items-center gap-1 mt-0.5">
+                      {isTeacher ? <GraduationCap className="w-3 h-3" /> : <UserRound className="w-3 h-3" />}
+                      <span>{person.designation}</span>
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <span className="font-mono text-[9px] bg-indigo-50/60 px-2 py-0.5 rounded border border-white/70 uppercase font-bold text-slate-600">
-                    {person.entityId || '—'}
-                  </span>
-                  <h4 className="text-sm font-black text-slate-900 truncate mt-1">{person.displayName}</h4>
-                  <p className="text-[10px] font-bold text-slate-500 flex items-center gap-1 mt-0.5">
-                    {isTeacher ? <GraduationCap className="w-3 h-3" /> : <UserRound className="w-3 h-3" />}
-                    <span>{person.designation}</span>
-                  </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!isFaceRegistered || Boolean(issuingFor)}
+                    onClick={() => issueStaffQr(person, 'clock-in')}
+                    title={isFaceRegistered ? 'Generate a one-time Clock In QR' : 'Register face first'}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2 text-[10px] font-black text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {isIssuing('clock-in') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
+                    Clock In
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isFaceRegistered || Boolean(issuingFor)}
+                    onClick={() => issueStaffQr(person, 'clock-out')}
+                    title={isFaceRegistered ? 'Generate a one-time Clock Out QR' : 'Register face first'}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-indigo-600 px-2 text-[10px] font-black text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {isIssuing('clock-out') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
+                    Clock Out
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStaff(person)}
+                    className="inline-flex h-9 items-center gap-1 rounded-xl border border-slate-200 px-3 text-[10px] font-black text-slate-600 hover:bg-white"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" /> Report
+                  </button>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-emerald-600 transition-colors" />
-              </button>
+                {!isFaceRegistered && (
+                  <p className="text-[10px] font-bold text-amber-700">Face registration required before issuing a QR.</p>
+                )}
+              </article>
             );
           })}
+        </div>
+      )}
+
+      {issuedQr && qrSecondsLeft > 0 && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${issuedQr.action} QR for ${issuedQr.displayName}`}
+            className="w-full max-w-sm rounded-3xl bg-white p-5 text-center shadow-2xl"
+          >
+            <h4 className="text-lg font-black text-slate-900">{issuedQr.displayName}</h4>
+            <p className="mt-1 text-xs font-bold text-slate-500">
+              {issuedQr.action === 'clock-in' ? 'Clock In' : 'Clock Out'} · expires in {qrSecondsLeft}s
+            </p>
+            <img src={issuedQr.dataUrl} alt="Single-use staff attendance QR code" className="mx-auto my-4 h-64 w-64" />
+            <p className="mb-4 text-[11px] leading-relaxed text-slate-500">
+              The selected staff member must scan this QR, verify their registered face, blink at least 3 times,
+              and be within the school GPS boundary.
+            </p>
+            <button
+              type="button"
+              onClick={closeIssuedQr}
+              className="h-10 w-full rounded-xl bg-slate-900 text-xs font-black text-white"
+            >
+              Close
+            </button>
+          </div>
         </div>
       )}
     </section>

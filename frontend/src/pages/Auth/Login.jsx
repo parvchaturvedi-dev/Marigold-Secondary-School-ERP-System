@@ -369,6 +369,7 @@ const Login = ({ onLoginSuccess }) => {
                 <label className="text-xs font-bold text-slate-700 ml-0.5 block">Current Temporary Password</label>
                 <input
                   type="password"
+                  autoComplete="current-password"
                   required
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
@@ -382,6 +383,7 @@ const Login = ({ onLoginSuccess }) => {
                 <label className="text-xs font-bold text-slate-700 ml-0.5 block">New Personalized Password</label>
                 <input
                   type="password"
+                  autoComplete="new-password"
                   required
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
@@ -395,6 +397,7 @@ const Login = ({ onLoginSuccess }) => {
                 <label className="text-xs font-bold text-slate-700 ml-0.5 block">Verify New Password</label>
                 <input
                   type="password"
+                  autoComplete="new-password"
                   required
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}

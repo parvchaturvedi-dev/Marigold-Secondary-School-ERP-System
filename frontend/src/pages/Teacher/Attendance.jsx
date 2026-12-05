@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarCheck,
@@ -7,17 +7,18 @@ import {
   ChevronRight,
   LocateFixed,
   Lock,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { useMasterData } from '../../components/common/masterData';
 import {
   clockAttendance,
   saveStudentAttendanceBatch,
   useAttendanceOverview,
 } from '../../components/common/attendanceStore';
+import { apiFetch } from '../../components/common/api';
 
 const ATTENDANCE_TIMEZONE = 'Asia/Kolkata';
 const formatDateKey = (date) => {
@@ -49,22 +50,27 @@ const distanceMeters = (a, b) => {
 };
 
 const Attendance = ({ session }) => {
-  const masterData = useMasterData();
-  const teacher = useMemo(() => {
-    const username = String(session?.username || '').toUpperCase();
-    return masterData.teachers.find((item) =>
-      [item.id, item.empId, item.username, item.name].some((value) => String(value || '').toUpperCase() === username)
-    );
-  }, [masterData.teachers, session?.username]);
-
-  const assignedClass =
-    teacher?.isClassTeacher === 'Yes' || teacher?.assignedClassTeacherFor || teacher?.classTeacherFor
-      ? teacher?.assignedClassTeacherFor || teacher?.classTeacherFor || ''
-      : '';
+  const isClassTeacher =
+    session?.teacherProfile?.isClassTeacher === 'Yes' ||
+    session?.profile?.teacherProfile?.isClassTeacher === 'Yes';
+  const assignedClass = isClassTeacher
+    ? String(
+        session?.teacherProfile?.assignedClassTeacherFor ||
+          session?.assignedClassTeacherFor ||
+          session?.profile?.teacherProfile?.assignedClassTeacherFor ||
+          ''
+      ).trim()
+    : '';
   const [attendanceDate, setAttendanceDate] = useState(todayKey());
+  const today = todayKey();
   const [overrideToken, setOverrideToken] = useState('');
   const [draftStatus, setDraftStatus] = useState({});
   const [message, setMessage] = useState('');
+  const [clockStatus, setClockStatus] = useState({
+    loading: true,
+    data: null,
+    error: '',
+  });
   const [device, setDevice] = useState({
     checking: false,
     mock: null,
@@ -78,6 +84,24 @@ const Attendance = ({ session }) => {
     className: assignedClass,
     period: 'monthly',
   });
+
+  const reloadClockStatus = useCallback(async () => {
+    setClockStatus((current) => ({ ...current, loading: true, error: '' }));
+    try {
+      const data = await apiFetch('/attendance/my-clock-status');
+      setClockStatus({ loading: false, data, error: '' });
+    } catch (statusError) {
+      setClockStatus({
+        loading: false,
+        data: null,
+        error: statusError.message || 'Could not load your attendance status.',
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    reloadClockStatus();
+  }, [reloadClockStatus]);
 
   useEffect(() => {
     const next = {};
@@ -104,8 +128,12 @@ const Attendance = ({ session }) => {
     [draftStatus, roster]
   );
 
-  const isHistorical = attendanceDate !== todayKey();
-  const canSave = assignedClass && (!isHistorical || overrideToken.trim());
+  const isHistorical = Boolean(attendanceDate && attendanceDate < today);
+  const canSave =
+    assignedClass &&
+    attendanceDate &&
+    attendanceDate <= today &&
+    (!isHistorical || overrideToken.trim());
 
   const validateDevice = async () => {
     const nativeApi = window.MGPSNativeDevice || window.NativeDevice || {};
@@ -123,9 +151,34 @@ const Attendance = ({ session }) => {
       (position) => {
         const coords = { latitude: position.coords.latitude, longitude: position.coords.longitude };
         const settings = overview?.settings || {};
+        const latitude = Number(settings.geofenceLatitude);
+        const longitude = Number(settings.geofenceLongitude);
+        if (
+          settings.geofenceLatitude === null ||
+          settings.geofenceLatitude === undefined ||
+          settings.geofenceLatitude === '' ||
+          settings.geofenceLongitude === null ||
+          settings.geofenceLongitude === undefined ||
+          settings.geofenceLongitude === '' ||
+          !Number.isFinite(latitude) ||
+          !Number.isFinite(longitude) ||
+          latitude < -90 ||
+          latitude > 90 ||
+          longitude < -180 ||
+          longitude > 180
+        ) {
+          setDevice({
+            checking: false,
+            mock: false,
+            coords,
+            allowed: false,
+            text: 'School location is not configured. Ask an admin to set the geofence.',
+          });
+          return;
+        }
         const school = {
-          latitude: Number(settings.geofenceLatitude),
-          longitude: Number(settings.geofenceLongitude),
+          latitude,
+          longitude,
         };
         const distance = distanceMeters(coords, school);
         const allowed = Number.isFinite(distance) && distance <= Number(settings.geofenceRadiusMeters || 100);
@@ -143,9 +196,10 @@ const Attendance = ({ session }) => {
   };
 
   const markMyAttendance = async () => {
+    const action = clockStatus.data?.clockedIn ? 'clock-out' : 'clock-in';
     try {
       const payload = await clockAttendance({
-        action: 'clock-in',
+        action,
         source: 'teacher-mobile',
         requiresGeofence: true,
         isMockLocation: device.mock === true,
@@ -156,8 +210,18 @@ const Attendance = ({ session }) => {
         receptionQrVerified: true,
       });
       setMessage(payload.message || 'Teacher attendance marked.');
+      await reloadClockStatus();
     } catch (clockError) {
       setMessage(clockError.message);
+      await reloadClockStatus();
+    } finally {
+      setDevice({
+        checking: false,
+        mock: null,
+        coords: null,
+        allowed: false,
+        text: 'Check GPS again before your next clock action.',
+      });
     }
   };
 
@@ -221,23 +285,47 @@ const Attendance = ({ session }) => {
         </div>
       </section>
 
-      {(message || error) && <div className="rounded-2xl bg-slate-900/90 px-4 py-3 text-xs font-bold text-white">{message || error}</div>}
+      {(message || error || clockStatus.error) && <div className="rounded-2xl bg-slate-900/90 px-4 py-3 text-xs font-bold text-white">{message || error || clockStatus.error}</div>}
 
       <section className="glass-card rounded-3xl p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-[10px] font-black uppercase text-slate-500">Mark My Attendance</p>
-            <p className="mt-1 text-sm font-black">{device.text}</p>
+            <p className="mt-1 text-sm font-black">
+              {clockStatus.loading
+                ? 'Loading attendance status...'
+                : clockStatus.data?.isOffDay
+                  ? 'Holiday / off day'
+                  : clockStatus.data?.clockedOut
+                    ? 'Done for today'
+                    : clockStatus.data?.clockedIn
+                      ? 'Clocked in'
+                      : device.text}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={validateDevice} className="h-11 rounded-2xl glass-soft px-4 text-xs font-black inline-flex items-center gap-2">
+            {clockStatus.error && (
+              <button type="button" onClick={reloadClockStatus} className="h-11 rounded-2xl glass-soft px-4 text-xs font-black inline-flex items-center gap-2">
+                <RefreshCw className="h-4 w-4" /> Retry status
+              </button>
+            )}
+            {!clockStatus.data?.isOffDay && !clockStatus.data?.clockedOut && (
+              <button type="button" onClick={validateDevice} disabled={clockStatus.loading || Boolean(clockStatus.error)} className="h-11 rounded-2xl glass-soft px-4 text-xs font-black inline-flex items-center gap-2 disabled:opacity-40">
               <LocateFixed className="h-4 w-4" /> Validate
-            </button>
-            <button type="button" disabled={!device.allowed} onClick={markMyAttendance} className="h-11 rounded-2xl btn-primary px-4 text-xs font-black disabled:opacity-40 inline-flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4" /> Mark My Attendance
-            </button>
+              </button>
+            )}
+            {!clockStatus.data?.isOffDay && !clockStatus.data?.clockedOut && (
+              <button type="button" disabled={!device.allowed || clockStatus.loading || Boolean(clockStatus.error)} onClick={markMyAttendance} className="h-11 rounded-2xl btn-primary px-4 text-xs font-black disabled:opacity-40 inline-flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4" /> {clockStatus.data?.clockedIn ? 'Clock Out' : 'Clock In'}
+              </button>
+            )}
           </div>
         </div>
+        {clockStatus.data?.clockInAt && (
+          <p className="mt-2 text-xs font-bold text-slate-500">
+            Clocked in at {new Date(clockStatus.data.clockInAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          </p>
+        )}
       </section>
 
       <section className="glass-card rounded-3xl p-5">
@@ -251,7 +339,7 @@ const Attendance = ({ session }) => {
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            <DateShifter date={attendanceDate} setDate={setAttendanceDate} />
+            <DateShifter date={attendanceDate} maxDate={today} setDate={setAttendanceDate} />
             {isHistorical && (
               <input
                 value={overrideToken}
@@ -305,13 +393,13 @@ const Attendance = ({ session }) => {
   );
 };
 
-const DateShifter = ({ date, setDate }) => (
+const DateShifter = ({ date, maxDate, setDate }) => (
   <div className="h-10 rounded-2xl glass-soft px-2 inline-flex items-center gap-1">
     <button type="button" onClick={() => setDate(addDays(date, -1))} className="grid h-8 w-8 place-items-center rounded-xl bg-white/70">
       <ChevronLeft className="h-4 w-4" />
     </button>
-    <input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="h-8 bg-transparent text-xs font-black outline-none" />
-    <button type="button" onClick={() => setDate(addDays(date, 1))} className="grid h-8 w-8 place-items-center rounded-xl bg-white/70">
+    <input type="date" value={date} max={maxDate} onChange={(event) => setDate(event.target.value)} className="h-8 bg-transparent text-xs font-black outline-none" />
+    <button type="button" disabled={date >= maxDate} onClick={() => setDate(addDays(date, 1))} className="grid h-8 w-8 place-items-center rounded-xl bg-white/70 disabled:opacity-40">
       <ChevronRight className="h-4 w-4" />
     </button>
   </div>

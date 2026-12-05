@@ -581,10 +581,13 @@ Cloudflare Tunnel API ko use karta hai:
 
 ### Mobile app — alag naya APK build lagega
 
-Install ki hui mobile app apne andar purana Render URL rakhti ho sakti hai.
-Mobile app ke source mein variable
-`EXPO_PUBLIC_API_BASE_URL` hai; bina is variable ke app Render ko default karti
-hai: [frontend-mobile/src/api/apiClient.js](./frontend-mobile/src/api/apiClient.js).
+Install ki hui mobile app apne build ke waqt configured API URL ko andar rakhti
+hai. Current source ka default
+`https://api.marigoldschoolbehror.com/api` hai; EAS mein
+`EXPO_PUBLIC_API_BASE_URL` set ho to woh default ko override karta hai:
+[frontend-mobile/src/api/apiClient.js](./frontend-mobile/src/api/apiClient.js).
+Purana APK source change se update nahi hota; naya APK build karke install karna
+zaroori hai.
 
 1. Production APK abhi build/distribute mat karo. Sirf preview test APK chahiye
    to Expo/EAS project ke **preview** environment mein
@@ -676,8 +679,9 @@ npx eas-cli build --platform android --profile production
 
 APK ko pehle ek test phone par install karke login, records, notifications aur
 files verify karo; phir school users ko securely distribute karo. Purana
-installed APK Render URL use karta hai aur ab suspended backend se connect nahi
-hoga. Sab zaroori mobile users ko naya APK install/update karne mein madad karo.
+installed APK apne build ke waqt set hua URL use karta hai; agar usmein Render
+URL hai to woh old-laptop backend se connect nahi hoga. Sab zaroori mobile users
+ko naya APK install/update karne mein madad karo.
 
 6. Website aur mobile app dono ko naye server par test karne ke baad, aur
    users ko update instructions de kar, ERP dobara use karne do. Final database

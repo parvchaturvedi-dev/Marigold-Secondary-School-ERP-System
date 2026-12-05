@@ -1,6 +1,7 @@
 import express from 'express';
 import ModuleState from '../models/ModuleState.js';
 import { isMongoConnected } from '../db.js';
+import { getTeacherClassNames, normalizeClassName } from '../utils/teacherAccess.js';
 
 const router = express.Router();
 
@@ -9,7 +10,7 @@ const CLASS_SUBJECTS_NAMESPACE = 'admin-subjects-class-mapping';
 const TEACHERS_NAMESPACE = 'admin-teacher-management-list';
 const CLASSES_NAMESPACE = 'admin-class-management-classes';
 
-const normalizeClassName = (value) => String(value || '').trim().toLowerCase();
+export { getTeacherClassNames };
 
 const ensureMongo = (_request, response, next) => {
   if (!isMongoConnected()) {
@@ -135,24 +136,6 @@ const buildClassTeacher = (className, classes, teachers) => {
         normalizeClassName(item.assignedClassTeacherFor) === normalizeClassName(className))
   );
   return teacher ? getTeacherName(teacher) : storedName;
-};
-
-export const getTeacherClassNames = (auth = {}) => {
-  const assignments = Array.isArray(auth.teacherProfile?.classAssignments)
-    ? auth.teacherProfile.classAssignments
-    : [];
-  const classes = new Map();
-  [
-    ...(Array.isArray(auth.allottedClasses) ? auth.allottedClasses : []),
-    auth.assignedClassTeacherFor,
-    auth.teacherProfile?.assignedClassTeacherFor,
-    ...assignments.map(getAssignmentClassName),
-  ].forEach((value) => {
-    const className = String(value || '').trim();
-    const key = normalizeClassName(className);
-    if (key && !classes.has(key)) classes.set(key, className);
-  });
-  return [...classes.values()];
 };
 
 const buildClassInfo = (className, students, classSubjects, teachers, classes, includePersonalDetails) => ({

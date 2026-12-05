@@ -1,5 +1,24 @@
 import mongoose from 'mongoose';
 
+export const ATTENDANCE_LOG_SOURCES = Object.freeze([
+  'qr',
+  'biometric',
+  'manual',
+  'self-service',
+  'teacher-mobile',
+  'clerk-self',
+  'employee-self',
+  'face-qr',
+]);
+
+export const ATTENDANCE_LOG_ACTIONS = Object.freeze([
+  'clock-in',
+  'clock-out',
+  'student-register',
+  'scan',
+  'override',
+]);
+
 const attendanceLogSchema = new mongoose.Schema(
   {
     entityType: {
@@ -73,7 +92,7 @@ const attendanceLogSchema = new mongoose.Schema(
     },
     source: {
       type: String,
-      enum: ['qr', 'biometric', 'manual', 'self-service', 'teacher-mobile', 'clerk-self'],
+      enum: ATTENDANCE_LOG_SOURCES,
       required: true,
     },
     deviceId: {
@@ -102,7 +121,7 @@ const attendanceLogSchema = new mongoose.Schema(
     },
     action: {
       type: String,
-      enum: ['clock-in', 'clock-out', 'student-register', 'scan', 'override'],
+      enum: ATTENDANCE_LOG_ACTIONS,
       default: 'scan',
     },
     note: {

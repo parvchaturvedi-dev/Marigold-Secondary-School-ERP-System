@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-const DEFAULT_API_BASE_URL = "https://marigold-secondary-school-erp-system.onrender.com/api";
+const DEFAULT_API_BASE_URL = "https://api.marigoldschoolbehror.com/api";
 
 function normalizeApiBaseUrl(value) {
   const rawValue = String(value || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, "");

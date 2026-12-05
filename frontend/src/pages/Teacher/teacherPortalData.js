@@ -147,31 +147,10 @@ export const getTeacherRoster = (session = {}, className = '') => {
   }));
 };
 
-export const getTeacherAttendanceRows = (session = {}) => {
-  const sections = getTeacherClassSections(session);
-
-  return sections.map((section, index) => {
-    const total = section.students || getStudentsForClass(section.className).length;
-    const absent = (hashText(section.id) + index) % 3;
-    const late = (hashText(section.className) + index) % 2;
-    const present = Math.max(total - absent, 0);
-
-    return {
-      ...section,
-      total,
-      present,
-      absent,
-      late,
-      percentage: total ? Math.round((present / total) * 100) : 0,
-    };
-  });
-};
-
 export const getTeacherMetrics = (session = {}) => {
   const profile = getTeacherProfile(session);
   const sections = getTeacherClassSections(session);
   const load = getTeacherSubjectLoad(session);
-  const attendance = getTeacherAttendanceRows(session);
   const state = readExaminationState();
   const assignments = readAssignments();
   const classNames = sections.map((item) => item.className);
@@ -191,11 +170,6 @@ export const getTeacherMetrics = (session = {}) => {
     subjects: new Set(load.map((item) => item.subject)).size,
     students: sections.reduce((total, item) => total + item.students, 0),
     periodsToday: getTeacherTimetable(session).length,
-    attendanceAverage: attendance.length
-      ? Math.round(
-          attendance.reduce((total, row) => total + row.percentage, 0) / attendance.length
-        )
-      : 0,
     pendingPapers,
     activeAssignments,
     classTeacherFor: profile.classTeacherFor,

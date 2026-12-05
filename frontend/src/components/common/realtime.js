@@ -7,6 +7,7 @@ let realtimeSocket = null;
 export const getRealtimeSocket = () => {
   if (typeof window === 'undefined') return null;
   if (realtimeSocket) return realtimeSocket;
+  if (!getAuthToken()) return null;
 
   realtimeSocket = io(API_ORIGIN || window.location.origin, {
     path: '/socket.io',
@@ -33,26 +34,38 @@ export const useRealtimeBridge = () => {
     };
 
     let socket = null;
-    const handleSessionUpdate = (event) => {
-      if (!socket || isArchiveMode) return;
+    const disconnectSocket = () => {
+      if (!socket) return;
+      socket.off('realtime:event', handleRealtimeEvent);
       socket.disconnect();
-      if (event.detail?.username) socket.connect();
+      if (realtimeSocket === socket) realtimeSocket = null;
+      socket = null;
+    };
+    const connectSocket = () => {
+      if (isArchiveMode || !getAuthToken()) return;
+      if (!socket) {
+        socket = getRealtimeSocket();
+        socket?.on('realtime:event', handleRealtimeEvent);
+        return;
+      }
+      socket.disconnect();
+      socket.connect();
+    };
+    const handleSessionUpdate = (event) => {
+      if (isArchiveMode) return;
+      if (!event.detail?.username || !getAuthToken()) {
+        disconnectSocket();
+        return;
+      }
+      connectSocket();
     };
     const setArchiveMode = (activeSession) => {
       isArchiveMode = Boolean(activeSession);
       if (activeSession) {
-        if (socket) {
-          socket.off('realtime:event', handleRealtimeEvent);
-          socket.disconnect();
-          if (realtimeSocket === socket) realtimeSocket = null;
-          socket = null;
-        }
+        disconnectSocket();
         return;
       }
-      if (!socket) {
-        socket = getRealtimeSocket();
-        socket?.on('realtime:event', handleRealtimeEvent);
-      }
+      connectSocket();
     };
 
     window.addEventListener('mgps-erp-session-updated', handleSessionUpdate);

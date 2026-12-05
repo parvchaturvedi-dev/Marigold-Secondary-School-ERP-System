@@ -457,6 +457,20 @@ npm install
 npx expo start              # open in Expo Go / dev client
 ```
 
+### Scholarship Exam portal
+
+Admins open **Admin ERP → Examination Desk → Scholarship Exam** to create classes,
+class-specific papers, schedules, instructions, and class-wise result releases.
+Students use the separate `exam-portal` app at `/student` to sign up, receive an
+enrollment number, add siblings, take scheduled tests, and view released results.
+Sibling accounts share the family's email, mobile number, and password while
+keeping separate enrollment numbers. Password recovery is not available in this
+portal.
+
+On an existing PostgreSQL database, add the new exam tables before starting the
+updated backend with `npm --prefix backend run db:migrate-scholarship-exams`.
+The migration only creates missing tables; it does not delete or rewrite records.
+
 ---
 
 ## 14. Build & Deploy
@@ -474,6 +488,8 @@ npx expo start              # open in Expo Go / dev client
 Push to `main` triggers Render (backend) + Vercel (web) auto-deploys.
 
 For the WSL-hosted laptop backend, run `bash scripts/install-wsl-auto-update.sh` once from the laptop's clean `main` checkout. The installer starts and health-checks the backend, then a systemd timer checks GitHub `main` every two minutes while WSL is running, fast-forwards the checkout, installs changed npm dependencies, and restarts the backend after a healthy database check. It skips dirty or diverged checkouts and does not run database migrations automatically. Inspect activity with `sudo journalctl -u mgps-erp-auto-update.service -n 50 --no-pager`.
+
+On Windows, run `restart-old-laptop-backend.bat` from the repository folder to start the WSL blue-green backend's active slot, Caddy, and an installed Cloudflare Tunnel connector. The Cloudflare public hostname routes to `http://localhost:8080`; Caddy forwards to the active backend slot. The laptop must remain awake and WSL must not be shut down.
 
 The `.github/workflows/keep-alive.yml` workflow requests `/api/health` every five minutes to reduce
 Render free-tier cold starts. GitHub schedule timing can drift or pause after prolonged repository
@@ -543,6 +559,16 @@ deleting PostgreSQL-only records, run `npm --prefix backend run sync:mongo-to-po
 Existing records are updated only when MongoDB has a newer substantive change;
 unresolved timestamp conflicts abort the transaction.
 
+For a full PostgreSQL copy from a source database to a new empty destination,
+run `npm --prefix backend run db:migration-ui` from the WSL repository checkout
+and open `http://127.0.0.1:4178`. The tool requires `psql`, `pg_dump`, and `pg_restore`.
+Source and destination may be local to WSL or direct remote PostgreSQL URLs.
+It keeps URLs in memory, previews both databases, backs up both before
+replacing the destination, requires both databases to be write-quiesced, and verifies table row
+counts afterward. Database roles, ownership, and grants are not copied.
+Backups remain under `~/.mgps-erp-migration-backups`; protect or remove them
+after verification. Do not expose this tool or PostgreSQL port 5432 publicly.
+
 The backend stores ERP documents and sessions in PostgreSQL. It uses a PostgreSQL-backed
 compatibility layer for existing model operations; each ERP table retains typed scalar columns
 alongside its original `legacy_document` JSONB record. File uploads and downloads use
@@ -561,7 +587,7 @@ attachment from **WhatsApp Desk → WhatsApp Recipients / WhatsApp Message**. Bu
 100 unique phone numbers per request, and the backend reports Meta API acceptance separately from
 final delivery; approved templates are still required outside WhatsApp's customer-service window.
 
-Mobile reads the API base URL from `EXPO_PUBLIC_API_BASE_URL` (defaults to the deployed Render URL).
+Mobile reads the API base URL from `EXPO_PUBLIC_API_BASE_URL` (defaults to `https://api.marigoldschoolbehror.com/api`).
 
 ---
 

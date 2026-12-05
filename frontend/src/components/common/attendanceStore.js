@@ -50,6 +50,9 @@ export const clockAttendance = (payload) =>
 export const saveStudentAttendanceBatch = (payload) =>
   postJson('/attendance/students/batch', payload, 'POST');
 
+export const issueAttendanceOverrideToken = (payload) =>
+  postJson('/attendance/override-tokens', payload, 'POST');
+
 export const useAttendanceOverview = ({ date, className, period } = {}) => {
   const [state, setState] = useState({
     isLoading: true,

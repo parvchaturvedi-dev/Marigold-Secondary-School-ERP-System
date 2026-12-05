@@ -1,0 +1,1096 @@
+﻿import express from 'express';
+import { randomInt } from 'node:crypto';
+import mongoose from 'mongoose';
+import rateLimit from 'express-rate-limit';
+import ScholarshipExam from '../models/ScholarshipExam.js';
+import ScholarshipExamAttempt from '../models/ScholarshipExamAttempt.js';
+import ScholarshipExamClass from '../models/ScholarshipExamClass.js';
+import ScholarshipStudent from '../models/ScholarshipStudent.js';
+import { isMongoConnected } from '../db.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
+import { createPasswordHash, verifyPassword } from '../utils/identity.js';
+import {
+  isScholarshipResultReleased,
+  scoreScholarshipAttempt,
+  sectionsForClass,
+  toStudentPaper,
+} from '../utils/scholarshipExamLogic.js';
+import { emitRealtimeEvent } from '../realtime.js';
+
+const router = express.Router();
+const enrollmentPattern = /^MGPS-SCH-\d{2}-\d{6}$/;
+const signupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many registration attempts. Please try again later.' },
+});
+const loginLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 8,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many login attempts. Wait a minute and try again.' },
+});
+
+const ensureMongo = (_request, response, next) => {
+  if (!isMongoConnected()) {
+    response.status(503).json({ message: 'Data service is not connected.' });
+    return;
+  }
+  next();
+};
+
+const clean = (value) => String(value || '').trim();
+const normalizeEnrollment = (value) => clean(value).toUpperCase();
+const isValidObjectId = (value) => mongoose.isValidObjectId(value);
+const examUpdated = () => emitRealtimeEvent('mgps-erp-scholarship-exams-updated');
+const safeStudent = (student) => ({
+  id: student._id.toString(),
+  enrollmentNumber: student.enrollmentNumber,
+  name: student.name,
+  className: student.className,
+  email: student.email,
+  mobile: student.mobile,
+  guardianName: student.guardianName,
+  familyId: student.familyId,
+  createdAt: student.createdAt?.toISOString(),
+});
+
+const serializeSections = (sections = []) => sections.map((section) => ({
+  id: section._id.toString(),
+  name: section.name,
+  durationMinutes: section.durationMinutes,
+  questions: section.questions.map((question) => ({
+    id: question._id.toString(),
+    prompt: question.prompt,
+    options: question.options,
+    correctOptionIndex: question.correctOptionIndex,
+    marks: question.marks,
+  })),
+}));
+
+const asPublicExam = (exam, className) => {
+  const schedule = exam.classSchedules.find((item) => item.className === className);
+  if (!schedule) return null;
+  const sections = sectionsForClass(exam, className);
+  return {
+    id: exam._id.toString(),
+    title: exam.title,
+    academicSession: exam.academicSession,
+    instructions: exam.instructions,
+    startsAt: schedule.startsAt?.toISOString(),
+    endsAt: schedule.endsAt?.toISOString(),
+    resultReleaseAt: schedule.resultReleaseAt?.toISOString() || null,
+    resultsReleased: schedule.resultsReleased,
+    durationMode: exam.durationMode,
+    durationMinutes: exam.durationMinutes,
+    sectionSwitchingEnabled: exam.sectionSwitchingEnabled,
+    sections: toStudentPaper(sections),
+  };
+};
+
+const familyStudents = (familyId) =>
+  ScholarshipStudent.find({ familyId, isActive: true }).sort({ enrollmentNumber: 1 }).lean();
+
+const requireScholarshipStudent = async (request, response, next) => {
+  const auth = request.session?.scholarshipStudent;
+  if (!auth?.familyId || !auth?.enrollmentNumber) {
+    response.status(401).json({ message: 'Sign in to your exam account.' });
+    return;
+  }
+  try {
+    const student = await ScholarshipStudent.findOne({
+      familyId: auth.familyId,
+      enrollmentNumber: auth.enrollmentNumber,
+      isActive: true,
+    }).lean();
+    if (!student) {
+      delete request.session.scholarshipStudent;
+      response.status(401).json({ message: 'Your exam account is not active.' });
+      return;
+    }
+    request.scholarshipStudent = student;
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
+const submitAttempt = async (attempt, exam, submittedAt = new Date()) => {
+  if (attempt.status === 'submitted') return attempt;
+  const sections = sectionsForClass(exam, attempt.className);
+  const result = scoreScholarshipAttempt(sections, attempt.answers);
+  attempt.status = 'submitted';
+  attempt.submittedAt = submittedAt;
+  attempt.score = result.score;
+  attempt.totalMarks = result.totalMarks;
+  attempt.sectionTimings.forEach((timing) => {
+    if (!timing.endedAt) {
+      timing.endedAt = submittedAt;
+      timing.elapsedSeconds = Math.max(
+        0,
+        Math.floor((submittedAt.getTime() - new Date(timing.startedAt).getTime()) / 1000)
+      );
+    }
+  });
+  await attempt.save();
+  return attempt;
+};
+
+const submitExpiredAttempts = async () => {
+  const now = new Date();
+  const expiredAttempts = await ScholarshipExamAttempt.find({
+    status: 'in_progress',
+    deadlineAt: { $lte: now },
+  }).limit(100);
+  for (const attempt of expiredAttempts) {
+    const exam = await ScholarshipExam.findById(attempt.examId);
+    if (exam) await submitAttempt(attempt, exam, attempt.deadlineAt);
+  }
+};
+
+const expiredAttemptSweep = setInterval(() => {
+  submitExpiredAttempts().catch((error) => {
+    console.error('Unable to auto-submit expired scholarship exam attempts:', error);
+  });
+}, 15_000);
+expiredAttemptSweep.unref();
+
+const loadAttempt = async (attemptId, student, response) => {
+  if (!isValidObjectId(attemptId)) {
+    response.status(400).json({ message: 'Invalid exam attempt.' });
+    return null;
+  }
+  const attempt = await ScholarshipExamAttempt.findOne({
+    _id: attemptId,
+    studentId: student._id,
+    enrollmentNumber: student.enrollmentNumber,
+  });
+  if (!attempt) {
+    response.status(404).json({ message: 'Exam attempt not found.' });
+    return null;
+  }
+  return attempt;
+};
+
+router.use(ensureMongo);
+
+router.get('/classes', async (_request, response) => {
+  const classes = await ScholarshipExamClass.find().sort({ name: 1 }).select('name').lean();
+  response.json({ classes: classes.map((item) => item.name) });
+});
+
+router.post('/students/signup', signupLimiter, async (request, response) => {
+  const payload = {
+    name: clean(request.body.name),
+    className: clean(request.body.className),
+    email: clean(request.body.email).toLowerCase(),
+    mobile: clean(request.body.mobile).replace(/[^\d+]/g, ''),
+    guardianName: clean(request.body.guardianName),
+    password: String(request.body.password || ''),
+  };
+  if (payload.name.length < 2 || !payload.className || !payload.email || !payload.mobile) {
+    response.status(400).json({ message: 'Name, class, email, and mobile number are required.' });
+    return;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) {
+    response.status(400).json({ message: 'Enter a valid email address.' });
+    return;
+  }
+  if (!/^\+?\d{10,15}$/.test(payload.mobile)) {
+    response.status(400).json({ message: 'Enter a valid mobile number with 10 to 15 digits.' });
+    return;
+  }
+  if (payload.password.length < 8 || payload.password.length > 128) {
+    response.status(400).json({ message: 'Password must be between 8 and 128 characters.' });
+    return;
+  }
+  if (!(await ScholarshipExamClass.exists({ name: payload.className }))) {
+    response.status(400).json({ message: 'Choose a class currently accepting exam registrations.' });
+    return;
+  }
+  if (await ScholarshipStudent.exists({
+    isActive: true,
+    $or: [{ email: payload.email }, { mobile: payload.mobile }],
+  })) {
+    response.status(409).json({
+      message: 'This email or mobile is already linked to a family account. Sign in and add the student as a sibling.',
+    });
+    return;
+  }
+
+  const familyId = new mongoose.Types.ObjectId().toString();
+  const passwordHash = createPasswordHash(payload.password);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const enrollmentNumber = `MGPS-SCH-${String(new Date().getFullYear()).slice(-2)}-${String(
+      randomInt(0, 1_000_000)
+    ).padStart(6, '0')}`;
+    try {
+      const student = await ScholarshipStudent.create({
+        ...payload,
+        familyId,
+        enrollmentNumber,
+        passwordHash,
+      });
+      request.session.scholarshipStudent = { familyId, enrollmentNumber };
+      response.status(201).json({
+        student: safeStudent(student),
+        siblings: [safeStudent(student)],
+      });
+      return;
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+    }
+  }
+  response.status(503).json({ message: 'Could not create an enrollment number. Please try again.' });
+});
+
+router.post('/students/login', loginLimiter, async (request, response) => {
+  const identifier = clean(request.body.identifier);
+  const password = String(request.body.password || '');
+  const enrollmentNumber = normalizeEnrollment(request.body.enrollmentNumber);
+  if (!identifier || !password) {
+    response.status(400).json({ message: 'Enter your email, mobile number, or enrollment number and password.' });
+    return;
+  }
+  const normalized = identifier.toLowerCase();
+  let candidates;
+  if (enrollmentPattern.test(normalizeEnrollment(identifier))) {
+    candidates = await ScholarshipStudent.find({
+      enrollmentNumber: normalizeEnrollment(identifier),
+      isActive: true,
+    }).select('+passwordHash');
+  } else {
+    const field = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ? 'email' : 'mobile';
+    const value = field === 'mobile' ? identifier.replace(/[^\d+]/g, '') : normalized;
+    candidates = await ScholarshipStudent.find({ [field]: value, isActive: true }).select('+passwordHash');
+  }
+  const validFamilies = new Map();
+  for (const candidate of candidates) {
+    if (verifyPassword(password, candidate.passwordHash)) {
+      validFamilies.set(candidate.familyId, candidate.familyId);
+    }
+  }
+  if (validFamilies.size !== 1) {
+    response.status(401).json({ message: 'The login details do not match an active exam account.' });
+    return;
+  }
+  const familyId = [...validFamilies.keys()][0];
+  const members = await familyStudents(familyId);
+  const selected = enrollmentNumber
+    ? members.find((student) => student.enrollmentNumber === enrollmentNumber)
+    : enrollmentPattern.test(normalizeEnrollment(identifier))
+      ? members.find((student) => student.enrollmentNumber === normalizeEnrollment(identifier))
+      : members.length === 1
+        ? members[0]
+        : null;
+  if (enrollmentNumber && !selected) {
+    response.status(400).json({ message: 'Choose a valid enrollment number for this family account.' });
+    return;
+  }
+  request.session.scholarshipStudent = {
+    familyId,
+    enrollmentNumber: selected?.enrollmentNumber || '',
+  };
+  response.json({
+    student: selected ? safeStudent(selected) : null,
+    siblings: members.map(safeStudent),
+    requiresStudentSelection: !selected,
+  });
+});
+
+router.get('/students/session', async (request, response) => {
+  const auth = request.session?.scholarshipStudent;
+  if (!auth?.familyId) {
+    response.json({ authenticated: false });
+    return;
+  }
+  const members = await familyStudents(auth.familyId);
+  const selected = members.find((item) => item.enrollmentNumber === auth.enrollmentNumber) || null;
+  if (!members.length) {
+    delete request.session.scholarshipStudent;
+    response.json({ authenticated: false });
+    return;
+  }
+  response.json({
+    authenticated: true,
+    student: selected ? safeStudent(selected) : null,
+    siblings: members.map(safeStudent),
+    requiresStudentSelection: !selected,
+  });
+});
+
+router.post('/students/select', async (request, response) => {
+  const familyId = request.session?.scholarshipStudent?.familyId;
+  const enrollmentNumber = normalizeEnrollment(request.body.enrollmentNumber);
+  if (!familyId) {
+    response.status(401).json({ message: 'Sign in to your exam account.' });
+    return;
+  }
+  const student = await ScholarshipStudent.findOne({ familyId, enrollmentNumber, isActive: true }).lean();
+  if (!student) {
+    response.status(404).json({ message: 'Student account not found in this family.' });
+    return;
+  }
+  request.session.scholarshipStudent.enrollmentNumber = enrollmentNumber;
+  response.json({ student: safeStudent(student) });
+});
+
+router.post('/students/logout', (request, response, next) => {
+  delete request.session.scholarshipStudent;
+  if (request.session) {
+    request.session.save((error) => {
+      if (error) return next(error);
+      response.status(204).end();
+    });
+    return;
+  }
+  response.status(204).end();
+});
+
+router.post('/students/siblings', requireScholarshipStudent, async (request, response) => {
+  const payload = {
+    name: clean(request.body.name),
+    className: clean(request.body.className),
+    guardianName: clean(request.body.guardianName),
+  };
+  if (payload.name.length < 2 || !payload.className) {
+    response.status(400).json({ message: 'Sibling name and class are required.' });
+    return;
+  }
+  if (!(await ScholarshipExamClass.exists({ name: payload.className }))) {
+    response.status(400).json({ message: 'Choose a class currently accepting exam registrations.' });
+    return;
+  }
+  const primary = await ScholarshipStudent.findById(request.scholarshipStudent._id).select('+passwordHash');
+  if (!primary) {
+    response.status(401).json({ message: 'Your exam account is not active.' });
+    return;
+  }
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const enrollmentNumber = `MGPS-SCH-${String(new Date().getFullYear()).slice(-2)}-${String(
+      randomInt(0, 1_000_000)
+    ).padStart(6, '0')}`;
+    try {
+      const sibling = await ScholarshipStudent.create({
+        ...payload,
+        familyId: primary.familyId,
+        enrollmentNumber,
+        email: primary.email,
+        mobile: primary.mobile,
+        passwordHash: primary.passwordHash,
+      });
+      response.status(201).json({ student: safeStudent(sibling) });
+      return;
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+    }
+  }
+  response.status(503).json({ message: 'Could not create an enrollment number. Please try again.' });
+});
+
+router.get('/students/exams', requireScholarshipStudent, async (request, response) => {
+  const student = request.scholarshipStudent;
+  const exams = await ScholarshipExam.find({
+    status: 'published',
+    'classSchedules.className': student.className,
+  }).sort({ createdAt: -1 }).lean();
+  const attempts = await ScholarshipExamAttempt.find({
+    enrollmentNumber: student.enrollmentNumber,
+    examId: { $in: exams.map((exam) => exam._id) },
+  }).lean();
+  const attemptByExam = new Map(attempts.map((attempt) => [attempt.examId.toString(), attempt]));
+  response.json({
+    exams: exams.map((exam) => {
+      const publicExam = asPublicExam(exam, student.className);
+      const attempt = attemptByExam.get(exam._id.toString());
+      const now = Date.now();
+      return {
+        id: publicExam.id,
+        title: publicExam.title,
+        academicSession: publicExam.academicSession,
+        startsAt: publicExam.startsAt,
+        endsAt: publicExam.endsAt,
+        resultReleaseAt: publicExam.resultReleaseAt,
+        resultsReleased: isScholarshipResultReleased(exam.classSchedules.find((row) => row.className === student.className)),
+        status: attempt?.status || (now < new Date(publicExam.startsAt).getTime()
+          ? 'upcoming'
+          : now > new Date(publicExam.endsAt).getTime()
+            ? 'closed'
+            : 'available'),
+        attemptId: attempt?._id.toString() || null,
+        score: attempt?.status === 'submitted' ? attempt.score : null,
+        totalMarks: attempt?.status === 'submitted' ? attempt.totalMarks : null,
+      };
+    }),
+  });
+});
+
+router.get('/students/exams/:examId', requireScholarshipStudent, async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const exam = await ScholarshipExam.findOne({
+    _id: request.params.examId,
+    status: 'published',
+    'classSchedules.className': request.scholarshipStudent.className,
+  }).lean();
+  if (!exam) {
+    response.status(404).json({ message: 'Exam paper not found for your class.' });
+    return;
+  }
+  response.json({ exam: asPublicExam(exam, request.scholarshipStudent.className) });
+});
+
+router.get('/students/results/:examId', requireScholarshipStudent, async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const exam = await ScholarshipExam.findById(request.params.examId).lean();
+  const student = request.scholarshipStudent;
+  const schedule = exam?.classSchedules.find((item) => item.className === student.className);
+  if (!exam || !isScholarshipResultReleased(schedule)) {
+    response.status(404).json({ message: 'Results are coming soon.' });
+    return;
+  }
+  const attempt = await ScholarshipExamAttempt.findOne({
+    examId: exam._id,
+    enrollmentNumber: student.enrollmentNumber,
+    status: 'submitted',
+  }).lean();
+  if (!attempt) {
+    response.status(404).json({ message: 'No submitted result is available for this exam.' });
+    return;
+  }
+  const answers = new Map(attempt.answers.map((item) => [
+    item.questionId.toString(),
+    item.selectedOptionIndex,
+  ]));
+  const sections = sectionsForClass(exam, student.className);
+  response.json({
+    score: attempt.score,
+    totalMarks: attempt.totalMarks,
+    percentage: attempt.totalMarks ? Math.round((attempt.score / attempt.totalMarks) * 10000) / 100 : 0,
+    startedAt: attempt.startedAt,
+    submittedAt: attempt.submittedAt,
+    sections: sections.map((section) => {
+      const timing = attempt.sectionTimings.find((item) => item.sectionId.toString() === section._id.toString());
+      return {
+        name: section.name,
+        elapsedSeconds: timing?.elapsedSeconds || 0,
+        questions: section.questions.map((question) => {
+          const selectedOptionIndex = answers.get(question._id.toString());
+          return {
+            prompt: question.prompt,
+            options: question.options,
+            selectedOptionIndex: selectedOptionIndex ?? null,
+            correctOptionIndex: question.correctOptionIndex,
+            isCorrect: selectedOptionIndex === question.correctOptionIndex,
+            marks: question.marks,
+          };
+        }),
+      };
+    }),
+  });
+});
+
+router.get('/students/attempts/:attemptId', requireScholarshipStudent, async (request, response) => {
+  const attempt = await loadAttempt(request.params.attemptId, request.scholarshipStudent, response);
+  if (!attempt) return;
+  const exam = await ScholarshipExam.findById(attempt.examId).lean();
+  if (!exam) {
+    response.status(404).json({ message: 'Exam not found.' });
+    return;
+  }
+  if (attempt.status === 'in_progress' && Date.now() >= attempt.deadlineAt.getTime()) {
+    await submitAttempt(attempt, exam, attempt.deadlineAt);
+  }
+  if (attempt.status === 'submitted') {
+    response.json({ attempt: { id: attempt._id.toString(), status: attempt.status } });
+    return;
+  }
+  const answers = new Map(attempt.answers.map((item) => [
+    item.questionId.toString(),
+    item.selectedOptionIndex,
+  ]));
+  response.json({
+    attempt: {
+      id: attempt._id.toString(),
+      status: attempt.status,
+      deadlineAt: attempt.deadlineAt.toISOString(),
+      currentSectionId: attempt.sectionTimings.find((item) => !item.endedAt)?.sectionId.toString() || '',
+      currentSectionStartedAt: attempt.sectionTimings.find((item) => !item.endedAt)?.startedAt.toISOString() || '',
+      answers: Object.fromEntries(answers),
+      exam: asPublicExam(exam, attempt.className),
+    },
+  });
+});
+
+router.post('/students/exams/:examId/start', requireScholarshipStudent, async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const student = request.scholarshipStudent;
+  const exam = await ScholarshipExam.findOne({
+    _id: request.params.examId,
+    status: 'published',
+    'classSchedules.className': student.className,
+  });
+  const sections = exam ? sectionsForClass(exam, student.className) : [];
+  if (!exam || !sections.length) {
+    response.status(404).json({ message: 'Exam paper not found for your class.' });
+    return;
+  }
+  const schedule = exam.classSchedules.find((item) => item.className === student.className);
+  const now = new Date();
+  if (now < schedule.startsAt || now >= schedule.endsAt) {
+    response.status(409).json({ message: 'This exam is outside its scheduled availability window.' });
+    return;
+  }
+  let attempt;
+  try {
+    const duration = exam.durationMode === 'per_section'
+      ? sections.reduce((sum, section) => sum + (section.durationMinutes || exam.durationMinutes), 0)
+      : exam.durationMinutes;
+    const deadlineAt = new Date(Math.min(
+      now.getTime() + duration * 60_000,
+      schedule.endsAt.getTime()
+    ));
+    attempt = await ScholarshipExamAttempt.create({
+      examId: exam._id,
+      studentId: student._id,
+      enrollmentNumber: student.enrollmentNumber,
+      className: student.className,
+      startedAt: now,
+      deadlineAt,
+      sectionTimings: [{ sectionId: sections[0]._id, startedAt: now }],
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      response.status(409).json({ message: 'An attempt has already been created for this exam.' });
+      return;
+    }
+    throw error;
+  }
+  response.status(201).json({ attemptId: attempt._id.toString() });
+});
+
+router.put('/students/attempts/:attemptId/answers', requireScholarshipStudent, async (request, response) => {
+  const attempt = await loadAttempt(request.params.attemptId, request.scholarshipStudent, response);
+  if (!attempt) return;
+  const exam = await ScholarshipExam.findById(attempt.examId);
+  if (!exam || attempt.status !== 'in_progress') {
+    response.status(409).json({ message: 'This exam attempt is already submitted.' });
+    return;
+  }
+  if (Date.now() >= attempt.deadlineAt.getTime()) {
+    await submitAttempt(attempt, exam, attempt.deadlineAt);
+    response.status(409).json({ message: 'Exam time has ended. Your answers were submitted.' });
+    return;
+  }
+  const questionId = clean(request.body.questionId);
+  const selectedOptionIndex = request.body.selectedOptionIndex === null
+    ? null
+    : Number(request.body.selectedOptionIndex);
+  const sections = sectionsForClass(exam, attempt.className);
+  const found = sections.flatMap((section) => section.questions.map((question) => ({
+    question,
+    section,
+  }))).find((row) => row.question._id.toString() === questionId);
+  if (!found || (selectedOptionIndex !== null &&
+      (!Number.isInteger(selectedOptionIndex) || selectedOptionIndex < 0 ||
+        selectedOptionIndex >= found.question.options.length))) {
+    response.status(400).json({ message: 'Choose a valid answer for this question.' });
+    return;
+  }
+  const activeSection = attempt.sectionTimings.find((timing) => !timing.endedAt);
+  if (!activeSection || activeSection.sectionId.toString() !== found.section._id.toString()) {
+    response.status(409).json({ message: 'This section is not currently active.' });
+    return;
+  }
+  const schedule = exam.classSchedules.find((item) => item.className === attempt.className);
+  const sectionTimeLimit = exam.durationMode === 'per_section'
+    ? (found.section.durationMinutes || exam.durationMinutes) * 60_000
+    : null;
+  if (
+    sectionTimeLimit &&
+    Date.now() - new Date(activeSection.startedAt).getTime() >= sectionTimeLimit
+  ) {
+    response.status(409).json({ message: 'This section time has ended.' });
+    return;
+  }
+  if (Date.now() >= schedule.endsAt.getTime()) {
+    await submitAttempt(attempt, exam, schedule.endsAt);
+    response.status(409).json({ message: 'The exam window has ended. Your answers were submitted.' });
+    return;
+  }
+  const previous = attempt.answers.find((item) => item.questionId.toString() === questionId);
+  if (previous) previous.selectedOptionIndex = selectedOptionIndex;
+  else attempt.answers.push({ questionId, selectedOptionIndex });
+  await attempt.save();
+  response.json({ saved: true });
+});
+
+router.post('/students/attempts/:attemptId/sections/:sectionId/finish', requireScholarshipStudent, async (request, response) => {
+  const attempt = await loadAttempt(request.params.attemptId, request.scholarshipStudent, response);
+  if (!attempt) return;
+  const exam = await ScholarshipExam.findById(attempt.examId);
+  if (!exam || attempt.status !== 'in_progress') {
+    response.status(409).json({ message: 'This exam attempt is already submitted.' });
+    return;
+  }
+  if (Date.now() >= attempt.deadlineAt.getTime()) {
+    await submitAttempt(attempt, exam, attempt.deadlineAt);
+    response.json({ completed: true });
+    return;
+  }
+  const active = attempt.sectionTimings.find((item) => !item.endedAt);
+  const sections = sectionsForClass(exam, attempt.className);
+  const currentIndex = sections.findIndex((section) =>
+    section._id.toString() === active?.sectionId.toString()
+  );
+  const nextIndex = sections.findIndex((section) =>
+    section._id.toString() === request.params.sectionId
+  );
+  if (!active || currentIndex < 0 || nextIndex !== currentIndex + 1) {
+    response.status(400).json({ message: 'Sections must be completed in order.' });
+    return;
+  }
+  const now = new Date();
+  const isExpired = exam.durationMode === 'per_section' &&
+    now.getTime() - new Date(active.startedAt).getTime() >=
+      (sections[currentIndex].durationMinutes || exam.durationMinutes) * 60_000;
+  const sectionQuestions = sections[currentIndex].questions.map((question) => question._id.toString());
+  const answered = new Set(attempt.answers
+    .filter((answer) => answer.selectedOptionIndex !== null)
+    .map((answer) => answer.questionId.toString()));
+  const allAnswered = sectionQuestions.every((questionId) => answered.has(questionId));
+  if (!isExpired && !exam.sectionSwitchingEnabled && !allAnswered) {
+    response.status(409).json({ message: 'Answer every question before moving to the next section.' });
+    return;
+  }
+  active.endedAt = now;
+  active.elapsedSeconds = Math.max(0, Math.floor((now.getTime() - new Date(active.startedAt).getTime()) / 1000));
+  if (nextIndex === sections.length - 1) {
+    await submitAttempt(attempt, exam, now);
+    response.json({ completed: true });
+    return;
+  }
+  attempt.sectionTimings.push({ sectionId: sections[nextIndex]._id, startedAt: now });
+  await attempt.save();
+  response.json({ completed: false, nextSectionId: sections[nextIndex]._id.toString() });
+});
+
+router.post('/students/attempts/:attemptId/submit', requireScholarshipStudent, async (request, response) => {
+  const attempt = await loadAttempt(request.params.attemptId, request.scholarshipStudent, response);
+  if (!attempt) return;
+  const exam = await ScholarshipExam.findById(attempt.examId);
+  if (!exam) {
+    response.status(404).json({ message: 'Exam not found.' });
+    return;
+  }
+  await submitAttempt(attempt, exam, new Date());
+  response.json({ status: attempt.status, score: attempt.score, totalMarks: attempt.totalMarks });
+});
+
+router.use('/admin', requireAuth, requireRole('admin'));
+
+router.get('/admin/overview', async (_request, response) => {
+  const [classes, exams, studentCount, attemptCount] = await Promise.all([
+    ScholarshipExamClass.find().sort({ name: 1 }).lean(),
+    ScholarshipExam.find().sort({ createdAt: -1 }).lean(),
+    ScholarshipStudent.countDocuments({ isActive: true }),
+    ScholarshipExamAttempt.countDocuments(),
+  ]);
+  const classCounts = await ScholarshipStudent.aggregate([
+    { $match: { isActive: true } },
+    { $group: { _id: '$className', count: { $sum: 1 } } },
+  ]);
+  const classCountByName = new Map(classCounts.map((item) => [item._id, item.count]));
+  response.json({
+    classes: classes.map((item) => ({ id: item._id.toString(), name: item.name })),
+    exams: exams.map((exam) => ({
+      id: exam._id.toString(),
+      title: exam.title,
+      academicSession: exam.academicSession,
+      status: exam.status,
+      instructions: exam.instructions,
+      classSchedules: exam.classSchedules.map((schedule) => ({
+        className: schedule.className,
+        startsAt: schedule.startsAt?.toISOString(),
+        endsAt: schedule.endsAt?.toISOString(),
+        resultReleaseAt: schedule.resultReleaseAt?.toISOString() || null,
+        resultsReleased: schedule.resultsReleased,
+        registrationCount: classCountByName.get(schedule.className) || 0,
+        sections: serializeSections(sectionsForClass(exam, schedule.className)),
+      })),
+      durationMode: exam.durationMode,
+      durationMinutes: exam.durationMinutes,
+      sectionSwitchingEnabled: exam.sectionSwitchingEnabled,
+      classPapers: exam.classSchedules.map((schedule) => ({
+        className: schedule.className,
+        sections: serializeSections(sectionsForClass(exam, schedule.className)),
+      })),
+      createdAt: exam.createdAt?.toISOString(),
+    })),
+    studentCount,
+    attemptCount,
+  });
+});
+
+router.post('/admin/classes', async (request, response) => {
+  const name = clean(request.body.name);
+  if (name.length < 1 || name.length > 40) {
+    response.status(400).json({ message: 'Class name must be between 1 and 40 characters.' });
+    return;
+  }
+  try {
+    const classroom = await ScholarshipExamClass.create({
+      name,
+      createdByUsername: request.auth.username,
+    });
+    examUpdated();
+    response.status(201).json({ class: { id: classroom._id.toString(), name: classroom.name } });
+  } catch (error) {
+    if (error.code === 11000) {
+      response.status(409).json({ message: 'This class already exists.' });
+      return;
+    }
+    throw error;
+  }
+});
+
+router.delete('/admin/classes/:classId', async (request, response) => {
+  if (!isValidObjectId(request.params.classId)) {
+    response.status(400).json({ message: 'Invalid class ID.' });
+    return;
+  }
+  const classroom = await ScholarshipExamClass.findById(request.params.classId).lean();
+  if (!classroom) {
+    response.status(404).json({ message: 'Class not found.' });
+    return;
+  }
+  const [studentCount, examCount] = await Promise.all([
+    ScholarshipStudent.countDocuments({ className: classroom.name, isActive: true }),
+    ScholarshipExam.countDocuments({ 'classSchedules.className': classroom.name }),
+  ]);
+  if (studentCount || examCount) {
+    response.status(409).json({ message: 'This class is in use by students or exams and cannot be deleted.' });
+    return;
+  }
+  await ScholarshipExamClass.findByIdAndDelete(classroom._id);
+  response.status(204).end();
+});
+
+const validateExam = (body) => {
+  const title = clean(body.title);
+  const academicSession = clean(body.academicSession);
+  const schedules = Array.isArray(body.classSchedules) ? body.classSchedules : [];
+  const papers = Array.isArray(body.classPapers)
+    ? body.classPapers
+    : schedules.map((schedule) => ({ className: schedule.className, sections: body.sections || [] }));
+  if (title.length < 3 || !academicSession || !schedules.length || !papers.length) {
+    return 'Exam title, academic session, class schedules, and class-wise test papers are required.';
+  }
+  if (!['whole_exam', 'per_section'].includes(body.durationMode)) {
+    return 'Choose a valid exam duration mode.';
+  }
+  if (!Number.isInteger(Number(body.durationMinutes)) ||
+      Number(body.durationMinutes) < 1 || Number(body.durationMinutes) > 600) {
+    return 'Exam duration must be between 1 and 600 minutes.';
+  }
+  const classNames = new Set();
+  for (const schedule of schedules) {
+    if (!schedule.className || classNames.has(schedule.className)) return 'Each class may have only one schedule.';
+    classNames.add(schedule.className);
+    if (!Number.isFinite(Date.parse(schedule.startsAt)) || !Number.isFinite(Date.parse(schedule.endsAt)) ||
+        Date.parse(schedule.endsAt) <= Date.parse(schedule.startsAt)) {
+      return `Enter a valid start and end time for ${schedule.className}.`;
+    }
+  }
+  const paperClasses = new Set();
+  for (const paper of papers) {
+    if (!classNames.has(paper.className) || paperClasses.has(paper.className)) {
+      return 'Provide exactly one test paper for every scheduled class.';
+    }
+    paperClasses.add(paper.className);
+    if (!Array.isArray(paper.sections) || !paper.sections.length) {
+      return `Add at least one section to the ${paper.className} test paper.`;
+    }
+    for (const section of paper.sections) {
+      if (!clean(section.name) || !Array.isArray(section.questions) || !section.questions.length) {
+        return `Every section in ${paper.className} needs a name and at least one question.`;
+      }
+      if (body.durationMode === 'per_section' &&
+          (!Number.isInteger(Number(section.durationMinutes)) || Number(section.durationMinutes) < 1)) {
+        return `Enter a duration for section ${section.name}.`;
+      }
+      for (const question of section.questions) {
+        if (!clean(question.prompt) || !Array.isArray(question.options) || question.options.length < 2) {
+          return `Every question in ${section.name} needs a prompt and at least two options.`;
+        }
+        const correct = Number(question.correctOptionIndex);
+        if (!Number.isInteger(correct) || correct < 0 || correct >= question.options.length) {
+          return `Choose the correct option for every question in ${section.name}.`;
+        }
+        if (!Number.isFinite(Number(question.marks)) || Number(question.marks) <= 0) {
+          return `Question marks must be greater than zero in ${section.name}.`;
+        }
+      }
+    }
+  }
+  if (paperClasses.size !== classNames.size) return 'Add a separate test paper for every scheduled class.';
+  return '';
+};
+
+const examFromBody = (body, username, previous = {}) => ({
+  title: clean(body.title),
+  academicSession: clean(body.academicSession),
+  status: body.status === 'published' ? 'published' : body.status === 'closed' ? 'closed' : 'draft',
+  instructions: clean(body.instructions),
+  classSchedules: body.classSchedules.map((schedule) => {
+    const oldSchedule = previous.classSchedules?.find((item) => item.className === schedule.className);
+    return {
+      className: clean(schedule.className),
+      startsAt: new Date(schedule.startsAt),
+      endsAt: new Date(schedule.endsAt),
+      resultReleaseAt: schedule.resultReleaseAt ? new Date(schedule.resultReleaseAt) : null,
+      resultsReleased: oldSchedule?.resultsReleased || false,
+    };
+  }),
+  durationMode: body.durationMode,
+  durationMinutes: Number(body.durationMinutes),
+  sectionSwitchingEnabled: body.sectionSwitchingEnabled === true,
+  classPapers: (body.classPapers || body.classSchedules.map((schedule) => ({
+    className: schedule.className,
+    sections: body.sections || [],
+  }))).map((paper) => ({
+    className: clean(paper.className),
+    sections: paper.sections.map((section) => ({
+      name: clean(section.name),
+      durationMinutes: section.durationMinutes ? Number(section.durationMinutes) : null,
+      questions: section.questions.map((question) => ({
+        prompt: clean(question.prompt),
+        options: question.options.map(clean),
+        correctOptionIndex: Number(question.correctOptionIndex),
+        marks: Number(question.marks),
+      })),
+    })),
+  })),
+  sections: [],
+  updatedByUsername: username,
+});
+
+router.post('/admin/exams', async (request, response) => {
+  const validation = validateExam(request.body);
+  if (validation) {
+    response.status(400).json({ message: validation });
+    return;
+  }
+  const allowedClasses = new Set((await ScholarshipExamClass.find().select('name').lean()).map((item) => item.name));
+  if (request.body.classSchedules.some((item) => !allowedClasses.has(item.className))) {
+    response.status(400).json({ message: 'Choose only classes created in Scholarship Exam Management.' });
+    return;
+  }
+  const exam = await ScholarshipExam.create({
+    ...examFromBody(request.body, request.auth.username),
+    createdByUsername: request.auth.username,
+  });
+  examUpdated();
+  response.status(201).json({ examId: exam._id.toString() });
+});
+
+router.put('/admin/exams/:examId', async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const validation = validateExam(request.body);
+  if (validation) {
+    response.status(400).json({ message: validation });
+    return;
+  }
+  const exam = await ScholarshipExam.findById(request.params.examId);
+  if (!exam) {
+    response.status(404).json({ message: 'Exam not found.' });
+    return;
+  }
+  if (await ScholarshipExamAttempt.exists({ examId: exam._id })) {
+    response.status(409).json({ message: 'An exam paper cannot be changed after students have started it.' });
+    return;
+  }
+  const allowedClasses = new Set((await ScholarshipExamClass.find().select('name').lean()).map((item) => item.name));
+  if (request.body.classSchedules.some((item) => !allowedClasses.has(item.className))) {
+    response.status(400).json({ message: 'Choose only classes created in Scholarship Exam Management.' });
+    return;
+  }
+  const body = examFromBody(request.body, request.auth.username, exam);
+  Object.assign(exam, body);
+  await exam.save();
+  examUpdated();
+  response.json({ examId: exam._id.toString() });
+});
+
+router.delete('/admin/exams/:examId', async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const [exam, hasAttempts] = await Promise.all([
+    ScholarshipExam.findById(request.params.examId),
+    ScholarshipExamAttempt.exists({ examId: request.params.examId }),
+  ]);
+  if (!exam) {
+    response.status(404).json({ message: 'Exam not found.' });
+    return;
+  }
+  if (hasAttempts) {
+    response.status(409).json({ message: 'This exam already has attempts and cannot be deleted.' });
+    return;
+  }
+  await exam.deleteOne();
+  response.status(204).end();
+});
+
+router.get('/admin/students', async (request, response) => {
+  const filter = {};
+  const className = clean(request.query.className);
+  const search = clean(request.query.search);
+  if (className) filter.className = className;
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [
+      { name: new RegExp(escaped, 'i') },
+      { enrollmentNumber: new RegExp(escaped, 'i') },
+      { email: new RegExp(escaped, 'i') },
+      { mobile: new RegExp(escaped, 'i') },
+    ];
+  }
+  const students = await ScholarshipStudent.find({ ...filter, isActive: true })
+    .sort({ createdAt: -1 }).lean();
+  response.json({ students: students.map(safeStudent) });
+});
+
+router.patch('/admin/exams/:examId/results/:className', async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const exam = await ScholarshipExam.findById(request.params.examId);
+  if (!exam) {
+    response.status(404).json({ message: 'Exam not found.' });
+    return;
+  }
+  const schedule = exam.classSchedules.find((item) => item.className === request.params.className);
+  if (!schedule) {
+    response.status(404).json({ message: 'Exam schedule for this class was not found.' });
+    return;
+  }
+  schedule.resultsReleased = request.body.resultsReleased === true;
+  await exam.save();
+  examUpdated();
+  response.json({ className: schedule.className, resultsReleased: schedule.resultsReleased });
+});
+
+router.get('/admin/exams/:examId/results/:className', async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const exam = await ScholarshipExam.findById(request.params.examId).lean();
+  if (!exam) {
+    response.status(404).json({ message: 'Exam not found.' });
+    return;
+  }
+  const className = request.params.className;
+  const students = await ScholarshipStudent.find({ className, isActive: true }).sort({ name: 1 }).lean();
+  const attempts = await ScholarshipExamAttempt.find({ examId: exam._id, className }).lean();
+  const attemptByEnrollment = new Map(attempts.map((attempt) => [attempt.enrollmentNumber, attempt]));
+  response.json({
+    students: students.map((student) => {
+      const attempt = attemptByEnrollment.get(student.enrollmentNumber);
+      return {
+        student: safeStudent(student),
+        status: attempt?.status || 'not_started',
+        score: attempt?.status === 'submitted' ? attempt.score : null,
+        totalMarks: attempt?.status === 'submitted' ? attempt.totalMarks : null,
+        percentage: attempt?.status === 'submitted' && attempt.totalMarks
+          ? Math.round((attempt.score / attempt.totalMarks) * 10000) / 100
+          : null,
+        attempt: attempt ? {
+          id: attempt._id.toString(),
+          startedAt: attempt.startedAt,
+          submittedAt: attempt.submittedAt,
+          sectionTimings: attempt.sectionTimings,
+          answers: attempt.answers,
+        } : null,
+      };
+    }),
+    sections: sectionsForClass(exam, className).map((section) => ({
+      id: section._id.toString(),
+      name: section.name,
+      questions: section.questions.map((question) => ({
+        id: question._id.toString(),
+        prompt: question.prompt,
+        options: question.options,
+        correctOptionIndex: question.correctOptionIndex,
+        marks: question.marks,
+      })),
+    })),
+  });
+});
+
+router.get('/admin/attempts/:attemptId', async (request, response) => {
+  if (!isValidObjectId(request.params.attemptId)) {
+    response.status(400).json({ message: 'Invalid exam attempt.' });
+    return;
+  }
+  const attempt = await ScholarshipExamAttempt.findById(request.params.attemptId).lean();
+  if (!attempt) {
+    response.status(404).json({ message: 'Exam attempt not found.' });
+    return;
+  }
+  const exam = await ScholarshipExam.findById(attempt.examId).lean();
+  const student = await ScholarshipStudent.findById(attempt.studentId).lean();
+  if (!exam || !student) {
+    response.status(404).json({ message: 'Exam or student record not found.' });
+    return;
+  }
+  const answers = new Map(attempt.answers.map((answer) => [
+    answer.questionId.toString(),
+    answer.selectedOptionIndex,
+  ]));
+  response.json({
+    student: safeStudent(student),
+    score: attempt.score,
+    totalMarks: attempt.totalMarks,
+    percentage: attempt.totalMarks ? Math.round((attempt.score / attempt.totalMarks) * 10000) / 100 : null,
+    startedAt: attempt.startedAt,
+    submittedAt: attempt.submittedAt,
+    sections: sectionsForClass(exam, attempt.className).map((section) => {
+      const timing = attempt.sectionTimings.find((item) => item.sectionId.toString() === section._id.toString());
+      return {
+        name: section.name,
+        elapsedSeconds: timing?.elapsedSeconds || 0,
+        questions: section.questions.map((question) => {
+          const selectedOptionIndex = answers.get(question._id.toString());
+          return {
+            prompt: question.prompt,
+            options: question.options,
+            selectedOptionIndex: selectedOptionIndex ?? null,
+            correctOptionIndex: question.correctOptionIndex,
+            isCorrect: selectedOptionIndex === question.correctOptionIndex,
+            marks: question.marks,
+          };
+        }),
+      };
+    }),
+  });
+});
+
+export default router;

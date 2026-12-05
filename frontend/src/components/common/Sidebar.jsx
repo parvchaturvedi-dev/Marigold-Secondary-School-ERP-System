@@ -132,6 +132,7 @@ const Sidebar = ({ currentActive, onPageChange, role = 'admin', session }) => {
         { name: 'Paper Selected', icon: ClipboardCheck },
         { name: 'Report Card Management', icon: FileText },
         { name: 'Marks Management', icon: BarChart3 },
+        { name: 'Scholarship Exam', icon: Award },
       ]
     },
     { name: 'Finance', icon: Wallet },

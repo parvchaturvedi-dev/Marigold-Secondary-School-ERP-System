@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Database migration · Review and copy</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/migrate.js" defer></script>
+  </head>
+  <body>
+    <main class="panel">
+      <p class="eyebrow">MGPS ERP · Local-only utility</p>
+      <h1>2. Review and migrate</h1>
+      <p>The destination is not emptied on page 1. It is replaced only after both URLs are validated and backups complete.</p>
+      <form id="preview-form">
+        <label for="source-url">From: PostgreSQL database with the good data</label>
+        <input id="source-url" name="sourceUrl" type="password" autocomplete="off" spellcheck="false" required>
+        <label for="destination-url">To: same destination URL</label>
+        <input id="destination-url" name="targetUrl" type="password" autocomplete="off" spellcheck="false" required>
+        <button type="submit">Validate both databases</button>
+      </form>
+      <section id="preview" class="result" aria-live="polite"></section>
+      <section id="execute-panel" class="hidden">
+        <div class="warning danger">
+          This permanently replaces all user schemas and data in the destination after its backup succeeds. Stop writes to both databases first.
+          A protected destination backup is created for recovery; do not close this tool during migration.
+        </div>
+        <label for="confirm-name">Type the destination database name exactly</label>
+        <input id="confirm-name" autocomplete="off">
+        <label for="confirm-maintenance">Type I HAVE STOPPED LOCAL AND SERVER WRITES</label>
+        <input id="confirm-maintenance" autocomplete="off">
+        <button id="migrate" class="destructive" type="button" disabled>Back up and replace destination</button>
+      </section>
+      <a class="button secondary" href="/mig.html">Back to destination</a>
+      <button id="reset" class="secondary" type="button">Clear in-memory URLs</button>
+      <p class="note">The PostgreSQL objects, schemas, tables and rows are copied from a custom-format dump. Database roles/ownership and grants are not copied. Backups contain sensitive data and remain in the local user's private backup folder; the source is not modified.</p>
+    </main>
+  </body>
+</html>

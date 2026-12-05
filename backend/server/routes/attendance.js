@@ -1,21 +1,58 @@
 import express from 'express';
-import AttendanceLog from '../models/AttendanceLog.js';
+import rateLimit from 'express-rate-limit';
+import AttendanceLog, { ATTENDANCE_LOG_SOURCES } from '../models/AttendanceLog.js';
 import AttendanceSetting from '../models/AttendanceSetting.js';
+import AttendanceOverrideToken from '../models/AttendanceOverrideToken.js';
 import BiometricProfile from '../models/BiometricProfile.js';
 import FraudAlert from '../models/FraudAlert.js';
 import ModuleState from '../models/ModuleState.js';
+import StaffAttendanceChallenge from '../models/StaffAttendanceChallenge.js';
+import StaffFaceTemplate from '../models/StaffFaceTemplate.js';
 import User from '../models/User.js';
 import { isMongoConnected } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
 import { emitRealtimeInvalidation } from '../realtime.js';
 import { createNotification } from '../utils/notify.js';
+import {
+  createAttendanceChallengeToken,
+  decryptFaceDescriptor,
+  encryptFaceDescriptor,
+  FACE_MATCH_DISTANCE,
+  faceDescriptorDistance,
+  hashAttendanceChallengeToken,
+  isFaceTemplateEncryptionConfigured,
+  normalizeFaceDescriptor,
+} from '../utils/staffFaceSecurity.js';
+import {
+  classNameRegex,
+  getClassTeacherClassName,
+  isAssignedClassTeacher,
+  isValidDateKey,
+  normalizeClassName,
+} from '../utils/teacherAccess.js';
+import { buildStaffAttendanceSummary } from '../utils/staffAttendanceSummary.js';
+import {
+  ATTENDANCE_OVERRIDE_TTL_MS,
+  buildAttendanceOverrideTokenFilter,
+  createAttendanceOverrideToken,
+} from '../utils/attendanceOverrideToken.js';
 
 const router = express.Router();
+export const staffAttendancePublicRoutes = express.Router();
 const STUDENTS_NAMESPACE = 'admin-student-management-students';
 const TEACHERS_NAMESPACE = 'admin-teacher-management-list';
 const CLERKS_NAMESPACE = 'admin-clerk-management-list';
 const DEFAULT_ATTENDANCE_TIMEZONE = 'Asia/Kolkata';
 const eventName = 'mgps-erp-attendance:updated';
+const minimalTeacherRosterEntry = (person) => ({
+  entityType: person.entityType,
+  entityId: person.entityId,
+  admissionNumber: person.admissionNumber,
+  displayName: person.displayName,
+  className: person.className,
+  section: person.section,
+  rollNo: person.rollNo,
+});
 
 const ensureMongo = (_request, response, next) => {
   if (!isMongoConnected()) {
@@ -42,6 +79,9 @@ const todayKey = (timezone = DEFAULT_ATTENDANCE_TIMEZONE) => dateKeyInTimezone(n
 const clean = (value = '') => String(value || '').trim();
 const upper = (value = '') => clean(value).toUpperCase();
 const toNumber = (value) => {
+  if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) {
+    return null;
+  }
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 };
@@ -166,7 +206,13 @@ const validateAttendanceExecution = async (request, response, next) => {
 
   const latitude = toNumber(request.body?.gpsLatitude ?? request.body?.latitude ?? metadata.latitude);
   const longitude = toNumber(request.body?.gpsLongitude ?? request.body?.longitude ?? metadata.longitude);
-  const hasSchoolFence = setting.geofenceLatitude !== null && setting.geofenceLongitude !== null;
+  const hasSchoolFence =
+    Number.isFinite(setting.geofenceLatitude) &&
+    Number.isFinite(setting.geofenceLongitude) &&
+    setting.geofenceLatitude >= -90 &&
+    setting.geofenceLatitude <= 90 &&
+    setting.geofenceLongitude >= -180 &&
+    setting.geofenceLongitude <= 180;
   const action = clean(request.body?.action).toLowerCase();
   const source = clean(request.body?.source).toLowerCase();
   // Any non-admin write must clear the geofence — closes the QR-scan bypass
@@ -174,7 +220,7 @@ const validateAttendanceExecution = async (request, response, next) => {
   const isSelfService =
     request.auth?.role !== 'admin' ||
     ['clock-in', 'clock-out'].includes(action) ||
-    ['self-service', 'teacher-mobile', 'clerk-self'].includes(source) ||
+    ['self-service', 'teacher-mobile', 'clerk-self', 'employee-self'].includes(source) ||
     request.body?.requiresGeofence === true;
 
   // Staff self clock-in / clock-out MUST happen inside the school boundary.
@@ -189,6 +235,10 @@ const validateAttendanceExecution = async (request, response, next) => {
     }
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
       response.status(403).json({ message: 'Location is required. Enable GPS and try again.' });
+      return;
+    }
+    if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      response.status(400).json({ message: 'GPS coordinates are invalid. Check location services and try again.' });
       return;
     }
     const distance = haversineDistanceMeters(
@@ -396,6 +446,237 @@ const getPeriodRange = (period = 'monthly', timezone = DEFAULT_ATTENDANCE_TIMEZO
 };
 
 router.use(ensureMongo);
+staffAttendancePublicRoutes.use(ensureMongo);
+staffAttendancePublicRoutes.use((_request, response, next) => {
+  response.set('Cache-Control', 'no-store');
+  next();
+});
+
+const challengeRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 12,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Too many attendance verification attempts. Wait a minute and try again.' },
+});
+staffAttendancePublicRoutes.use(challengeRateLimit);
+
+const lookupChallenge = async (token) => {
+  const tokenHash = hashAttendanceChallengeToken(token);
+  if (!tokenHash) return null;
+  return StaffAttendanceChallenge.findOne({
+    tokenHash,
+    usedAt: null,
+    expiresAt: { $gt: new Date() },
+    failedAttempts: { $lt: 5 },
+  }).lean();
+};
+
+staffAttendancePublicRoutes.post('/preview', async (request, response) => {
+  const challenge = await lookupChallenge(request.body?.token);
+  if (!challenge) {
+    response.status(410).json({ message: 'This attendance QR is expired or has already been used.' });
+    return;
+  }
+  const person = await findDirectoryPerson({
+    entityType: challenge.entityType,
+    entityId: challenge.entityId,
+  });
+  if (!person) {
+    response.status(404).json({ message: 'The staff profile linked to this QR is no longer available.' });
+    return;
+  }
+  response.set('Cache-Control', 'no-store');
+  response.json({
+    displayName: person.displayName,
+    role: challenge.entityType,
+    action: challenge.action,
+    expiresAt: challenge.expiresAt,
+  });
+});
+
+const loadStaffAttendanceChallenge = async (request, response, next) => {
+  const challenge = await lookupChallenge(request.body?.token);
+  if (!challenge) {
+    response.status(410).json({ message: 'This attendance QR is expired or has already been used.' });
+    return;
+  }
+  request.staffAttendanceChallenge = challenge;
+  request.body.action = challenge.action;
+  request.body.source = 'face-qr';
+  next();
+};
+
+staffAttendancePublicRoutes.post(
+  '/verify',
+  loadStaffAttendanceChallenge,
+  validateAttendanceExecution,
+  async (request, response) => {
+    const challenge = request.staffAttendanceChallenge;
+    const setting = request.attendanceSetting || (await getSettings());
+    const descriptor = normalizeFaceDescriptor(request.body?.descriptor);
+    if (!descriptor) {
+      response.status(400).json({ message: 'A valid face scan is required. Please try again.' });
+      return;
+    }
+    if (!Number.isInteger(Number(request.body?.blinkCount)) || Number(request.body.blinkCount) < 3) {
+      response.status(400).json({ message: 'Please complete at least three eye blinks during the 10-second scan.' });
+      return;
+    }
+    if (!isFaceTemplateEncryptionConfigured()) {
+      response.status(503).json({ message: 'Face attendance is not configured. Contact the administrator.' });
+      return;
+    }
+
+    const template = await StaffFaceTemplate.findOne({
+      entityType: challenge.entityType,
+      entityId: challenge.entityId,
+      isActive: true,
+    }).lean();
+    if (!template) {
+      response.status(403).json({ message: 'This staff member has not registered a face template.' });
+      return;
+    }
+    let enrolledDescriptor;
+    try {
+      enrolledDescriptor = decryptFaceDescriptor(template);
+    } catch (error) {
+      console.error('[attendance:face-template-decrypt]', {
+        name: error.name,
+        code: error.code,
+      });
+      response.status(503).json({
+        message: 'The saved face template could not be decrypted. Confirm the face-template encryption key is unchanged.',
+      });
+      return;
+    }
+    const distance = faceDescriptorDistance(descriptor, enrolledDescriptor);
+    if (distance > FACE_MATCH_DISTANCE) {
+      await StaffAttendanceChallenge.updateOne(
+        {
+          _id: challenge._id,
+          usedAt: null,
+          expiresAt: { $gt: new Date() },
+          failedAttempts: { $lt: 5 },
+        },
+        { $inc: { failedAttempts: 1 } }
+      );
+      response.status(403).json({ message: 'Face did not match the selected staff member. Try again.' });
+      return;
+    }
+
+    const person = await findDirectoryPerson({
+      entityType: challenge.entityType,
+      entityId: challenge.entityId,
+    });
+    if (!person) {
+      response.status(404).json({ message: 'The staff profile linked to this QR is no longer available.' });
+      return;
+    }
+
+    const now = request.serverTimestamp || new Date();
+    const attendanceDate = todayKey(setting.timezone);
+    if (isOffDay(attendanceDate, 'teacher', setting)) {
+      response.status(409).json({ message: 'Today is a holiday. Attendance is closed.' });
+      return;
+    }
+
+    const isClockOut = challenge.action === 'clock-out';
+    const existing = await AttendanceLog.findOne({
+      entityType: person.entityType,
+      entityId: person.entityId,
+      attendanceDate,
+    }).lean();
+    if (isClockOut && !existing?.clockInAt) {
+      response.status(409).json({ message: 'Please clock in first.' });
+      return;
+    }
+    if (isClockOut && existing?.clockOutAt) {
+      response.status(409).json({ message: 'You have already clocked out today.' });
+      return;
+    }
+    if (!isClockOut && existing?.clockInAt) {
+      response.status(409).json({ message: 'You have already clocked in today.' });
+      return;
+    }
+
+    const claimedChallenge = await StaffAttendanceChallenge.findOneAndUpdate(
+      {
+        _id: challenge._id,
+        usedAt: null,
+        expiresAt: { $gt: now },
+        failedAttempts: { $lt: 5 },
+      },
+      { $set: { usedAt: now } },
+      { new: true }
+    ).lean();
+    if (!claimedChallenge) {
+      response.status(410).json({ message: 'This attendance QR is expired or has already been used.' });
+      return;
+    }
+
+    const status = isClockOut
+      ? existing.status || 'present'
+      : (resolveStatus(setting, now) === 'closed' ? 'half-day' : resolveStatus(setting, now));
+    const clockFields = isClockOut
+      ? { clockInAt: existing.clockInAt, clockOutAt: now }
+      : { clockInAt: now, clockOutAt: existing?.clockOutAt || null };
+    const logPayload = buildLogPayload(
+      person,
+      {
+        ...request.body,
+        source: 'face-qr',
+        action: challenge.action,
+        attendanceDate,
+        status,
+        recordedBy: 'face-qr',
+        geofenceDistanceMeters: request.geofenceDistanceMeters,
+        ...clockFields,
+      },
+      status,
+      setting,
+      now
+    );
+
+    let log;
+    try {
+      log = await AttendanceLog.findOneAndUpdate(
+        {
+          entityType: person.entityType,
+          entityId: person.entityId,
+          attendanceDate,
+          ...(isClockOut
+            ? { clockInAt: { $ne: null }, clockOutAt: null }
+            : { clockInAt: null }),
+        },
+        logPayload,
+        { new: true, upsert: !isClockOut, setDefaultsOnInsert: true }
+      );
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      response.status(409).json({
+        message: isClockOut ? 'You have already clocked out today.' : 'You have already clocked in today.',
+      });
+      return;
+    }
+    if (!log) {
+      response.status(409).json({
+        message: isClockOut ? 'You have already clocked out today.' : 'Please clock in first.',
+      });
+      return;
+    }
+
+    emitRealtimeInvalidation(eventName, ['admin', 'clerk', 'teacher', 'employee']);
+    response.json({
+      message: isClockOut ? 'Clock-out recorded.' : 'Clock-in recorded.',
+      displayName: person.displayName,
+      action: challenge.action,
+      attendanceDate,
+      clockAt: now.toISOString(),
+      status,
+    });
+  }
+);
 
 router.get('/settings', requireRole('admin', 'clerk', 'teacher', 'employee'), async (_request, response) => {
   response.json(await getSettings());
@@ -490,6 +771,25 @@ router.put('/settings', requireRole('admin'), async (request, response) => {
     return;
   }
 
+  const geofenceLatitude = toNumber(request.body.geofenceLatitude);
+  const geofenceLongitude = toNumber(request.body.geofenceLongitude);
+  if ((geofenceLatitude === null) !== (geofenceLongitude === null)) {
+    response.status(400).json({
+      message: 'Enter both school geofence coordinates, or clear both fields to disable the geofence.',
+    });
+    return;
+  }
+  if (
+    geofenceLatitude !== null &&
+    (geofenceLatitude < -90 ||
+      geofenceLatitude > 90 ||
+      geofenceLongitude < -180 ||
+      geofenceLongitude > 180)
+  ) {
+    response.status(400).json({ message: 'School geofence coordinates are outside valid GPS ranges.' });
+    return;
+  }
+
   const setting = await AttendanceSetting.findOneAndUpdate(
     { key: 'default' },
     {
@@ -499,8 +799,8 @@ router.put('/settings', requireRole('admin'), async (request, response) => {
       timezone: clean(request.body.timezone) || 'Asia/Kolkata',
       allowTeacherQrScan: request.body.allowTeacherQrScan !== false,
       schoolAddress: clean(request.body.schoolAddress),
-      geofenceLatitude: toNumber(request.body.geofenceLatitude),
-      geofenceLongitude: toNumber(request.body.geofenceLongitude),
+      geofenceLatitude,
+      geofenceLongitude,
       geofenceRadiusMeters: Math.max(25, Number(request.body.geofenceRadiusMeters) || 100),
       authorizedWifiBssid: normalizeBssid(request.body.authorizedWifiBssid),
       enforceReceptionQr: request.body.enforceReceptionQr === true,
@@ -530,8 +830,28 @@ router.put('/settings', requireRole('admin'), async (request, response) => {
 });
 
 router.get('/directory', requireRole('admin', 'clerk', 'teacher'), async (request, response) => {
-  const type = clean(request.query.type).toLowerCase();
-  const className = clean(request.query.className);
+  let type = clean(request.query.type).toLowerCase();
+  let className = clean(request.query.className);
+  let teacherClassName = '';
+
+  if (request.auth.role === 'teacher') {
+    teacherClassName = getClassTeacherClassName(request.auth);
+    if (!teacherClassName) {
+      response.status(403).json({ message: 'Attendance directory is limited to class teachers.' });
+      return;
+    }
+    if (className && !isAssignedClassTeacher(request.auth, className)) {
+      response.status(403).json({ message: 'You are not allotted to this class.' });
+      return;
+    }
+    if (type && type !== 'all' && type !== 'student') {
+      response.status(403).json({ message: 'Teachers can only view students in their assigned class.' });
+      return;
+    }
+    type = 'student';
+    className = teacherClassName;
+  }
+
   const directory = await listDirectory();
   const biometricQuery = {};
   if (type && type !== 'all') biometricQuery.entityType = type;
@@ -542,13 +862,201 @@ router.get('/directory', requireRole('admin', 'clerk', 'teacher'), async (reques
   const biometricByKey = new Map(biometrics.map((item) => [`${item.entityType}:${item.entityId}`, item]));
   const rows = directory
     .filter((item) => !type || type === 'all' || item.entityType === type)
-    .filter((item) => !className || item.className === className)
-    .map((item) => ({
-      ...item,
-      biometric: biometricByKey.get(`${item.entityType}:${item.entityId}`) || null,
-    }));
+    .filter((item) => !className || normalizeClassName(item.className) === normalizeClassName(className))
+    .filter(
+      (item) =>
+        request.auth.role !== 'teacher' ||
+        (item.entityType === 'student' &&
+          normalizeClassName(item.className) === normalizeClassName(teacherClassName))
+    )
+    .map((item) =>
+      request.auth.role === 'teacher'
+        ? minimalTeacherRosterEntry(item)
+        : {
+            ...item,
+            biometric: biometricByKey.get(`${item.entityType}:${item.entityId}`) || null,
+          }
+    );
 
   response.json({ rows });
+});
+
+router.get('/face-templates', requireRole('admin', 'clerk'), async (_request, response) => {
+  const [directory, templates] = await Promise.all([
+    listDirectory(),
+    StaffFaceTemplate.find({ isActive: true })
+      .select('entityType entityId consentAt')
+      .lean(),
+  ]);
+  const templateByKey = new Map(
+    templates.map((template) => [`${template.entityType}:${template.entityId}`, template])
+  );
+  const staff = directory
+    .filter((person) => ['teacher', 'clerk', 'employee'].includes(person.entityType))
+    .map((person) => {
+      const template = templateByKey.get(`${person.entityType}:${person.entityId}`);
+      return {
+        entityType: person.entityType,
+        entityId: person.entityId,
+        displayName: person.displayName,
+        designation: person.designation,
+        faceRegistered: Boolean(template),
+        consentAt: template?.consentAt || null,
+      };
+    })
+    .sort((left, right) => left.displayName.localeCompare(right.displayName));
+  response.json({ staff, encryptionConfigured: isFaceTemplateEncryptionConfigured() });
+});
+
+router.post('/face-templates', requireRole('admin', 'clerk'), async (request, response) => {
+  if (!isFaceTemplateEncryptionConfigured()) {
+    response.status(503).json({
+      message: 'Face attendance is not configured. Set FACE_TEMPLATE_ENCRYPTION_KEY on the API server.',
+    });
+    return;
+  }
+  if (request.body?.consent !== true) {
+    response.status(400).json({ message: 'The staff member must provide consent before face registration.' });
+    return;
+  }
+  if (!Number.isInteger(Number(request.body?.blinkCount)) || Number(request.body.blinkCount) < 3) {
+    response.status(400).json({ message: 'Face registration requires at least three eye blinks.' });
+    return;
+  }
+  const descriptor = normalizeFaceDescriptor(request.body?.descriptor);
+  if (!descriptor) {
+    response.status(400).json({ message: 'A valid face scan is required. Please try again.' });
+    return;
+  }
+  const person = await findDirectoryPerson(request.body);
+  if (!person || !['teacher', 'clerk', 'employee'].includes(person.entityType)) {
+    response.status(404).json({ message: 'Matching teacher, clerk or employee profile was not found.' });
+    return;
+  }
+  const existing = await StaffFaceTemplate.findOne({
+    entityType: person.entityType,
+    entityId: person.entityId,
+  }).select('_id').lean();
+  if (existing) {
+    response.status(409).json({
+      message: 'This staff member already has a face registration. Revoke it before registering again.',
+    });
+    return;
+  }
+
+  const encrypted = encryptFaceDescriptor(descriptor);
+  try {
+    await StaffFaceTemplate.create({
+      ...person,
+      ...encrypted,
+      consentAt: new Date(),
+      consentVersion: 'staff-face-attendance-v1',
+      enrolledBy: request.auth.username,
+      isActive: true,
+    });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    response.status(409).json({
+      message: 'This staff member already has a face registration. Refresh the list and try again.',
+    });
+    return;
+  }
+
+  emitRealtimeInvalidation(eventName, ['admin', 'clerk']);
+  response.status(201).json({ message: 'Face registered securely. No photo or video was stored.' });
+});
+
+router.delete(
+  '/face-templates/:entityType/:entityId',
+  requireRole('admin', 'clerk'),
+  async (request, response) => {
+    const entityType = clean(request.params.entityType).toLowerCase();
+    const entityId = upper(request.params.entityId);
+    if (!['teacher', 'clerk', 'employee'].includes(entityType) || !entityId) {
+      response.status(400).json({ message: 'A valid staff type and ID are required.' });
+      return;
+    }
+    const result = await StaffFaceTemplate.deleteOne({ entityType, entityId });
+    if (!result.deletedCount) {
+      response.status(404).json({ message: 'No face registration exists for this staff member.' });
+      return;
+    }
+    emitRealtimeInvalidation(eventName, ['admin', 'clerk']);
+    response.json({ message: 'Face registration and encrypted template deleted.' });
+  }
+);
+
+router.post('/staff-challenges', requireRole('admin', 'clerk'), async (request, response) => {
+  if (!isFaceTemplateEncryptionConfigured()) {
+    response.status(503).json({ message: 'Face attendance is not configured. Contact the administrator.' });
+    return;
+  }
+  const entityType = clean(request.body?.entityType).toLowerCase();
+  const entityId = upper(request.body?.entityId);
+  const action = clean(request.body?.action).toLowerCase();
+  if (!['teacher', 'clerk', 'employee'].includes(entityType) || !entityId) {
+    response.status(400).json({ message: 'A valid staff type and ID are required.' });
+    return;
+  }
+  if (!['clock-in', 'clock-out'].includes(action)) {
+    response.status(400).json({ message: 'Clock action must be clock-in or clock-out.' });
+    return;
+  }
+  const person = await findDirectoryPerson({ entityType, entityId });
+  if (!person) {
+    response.status(404).json({ message: 'The selected staff profile was not found.' });
+    return;
+  }
+  const template = await StaffFaceTemplate.findOne({
+    entityType,
+    entityId: person.entityId,
+    isActive: true,
+  }).select('_id').lean();
+  if (!template) {
+    response.status(409).json({ message: 'Register this staff member’s face before issuing an attendance QR.' });
+    return;
+  }
+
+  const token = createAttendanceChallengeToken();
+  const expiresAt = new Date(Date.now() + 60 * 1000);
+  await StaffAttendanceChallenge.updateMany(
+    {
+      entityType,
+      entityId: person.entityId,
+      action,
+      usedAt: null,
+      expiresAt: { $gt: new Date() },
+    },
+    { $set: { usedAt: new Date() } }
+  );
+  await StaffAttendanceChallenge.create({
+    tokenHash: hashAttendanceChallengeToken(token),
+    entityType,
+    entityId: person.entityId,
+    action,
+    issuedBy: request.auth.username,
+    expiresAt,
+  });
+  response.set('Cache-Control', 'no-store');
+  response.status(201).json({
+    token,
+    expiresAt,
+    displayName: person.displayName,
+    action,
+  });
+});
+
+router.post('/staff-challenges/revoke', requireRole('admin', 'clerk'), async (request, response) => {
+  const tokenHash = hashAttendanceChallengeToken(request.body?.token);
+  if (!tokenHash) {
+    response.status(400).json({ message: 'A valid attendance QR token is required.' });
+    return;
+  }
+  await StaffAttendanceChallenge.updateOne(
+    { tokenHash, usedAt: null },
+    { $set: { usedAt: new Date() } }
+  );
+  response.json({ message: 'Attendance QR revoked.' });
 });
 
 router.put('/biometrics', requireRole('admin', 'clerk'), async (request, response) => {
@@ -610,6 +1118,17 @@ router.post('/scan', requireRole('admin', 'clerk', 'teacher'), validateAttendanc
     return;
   }
 
+  if (
+    request.auth.role === 'teacher' &&
+    (person.entityType !== 'student' ||
+      !isAssignedClassTeacher(request.auth, person.className))
+  ) {
+    response.status(403).json({
+      message: 'Teachers can only mark students in their assigned class.',
+    });
+    return;
+  }
+
   const scannedAt = request.serverTimestamp || new Date();
   const requestedStatus = clean(request.body.status).toLowerCase();
   const resolvedStatus = ['manual', 'absent', 'present', 'half-day'].includes(requestedStatus)
@@ -649,6 +1168,14 @@ router.post('/scan', requireRole('admin', 'clerk', 'teacher'), validateAttendanc
   );
 
   emitRealtimeInvalidation(eventName, ['admin', 'clerk', 'teacher']);
+  if (request.auth.role === 'teacher') {
+    const teacherLog = log.toObject();
+    delete teacherLog.fatherName;
+    delete teacherLog.motherName;
+    delete teacherLog.mobileNumber;
+    response.json({ message: 'Attendance marked.', log: teacherLog, setting });
+    return;
+  }
   response.json({ message: 'Attendance marked.', log, setting });
 });
 
@@ -656,6 +1183,15 @@ router.post('/clock', requireRole('admin', 'clerk', 'teacher', 'employee'), vali
   const source = clean(request.body.source || 'self-service').toLowerCase();
   const action = clean(request.body.action || 'clock-in').toLowerCase();
   const setting = request.attendanceSetting || (await getSettings());
+
+  if (!['clock-in', 'clock-out'].includes(action)) {
+    response.status(400).json({ message: 'Clock action must be clock-in or clock-out.' });
+    return;
+  }
+  if (!ATTENDANCE_LOG_SOURCES.includes(source)) {
+    response.status(400).json({ message: 'Attendance source is invalid. Refresh the app and try again.' });
+    return;
+  }
 
   if (isOffDay(todayKey(setting.timezone), 'teacher', setting)) {
     response.status(409).json({ message: 'Today is a holiday. Attendance is closed.' });
@@ -730,15 +1266,41 @@ router.post('/clock', requireRole('admin', 'clerk', 'teacher', 'employee'), vali
     now
   );
 
-  const log = await AttendanceLog.findOneAndUpdate(
-    {
+  const logFilter = {
+    entityType: logPayload.entityType,
+    entityId: logPayload.entityId,
+    attendanceDate: logPayload.attendanceDate,
+    ...(isClockOut
+      ? { clockInAt: { $ne: null }, clockOutAt: null }
+      : { clockInAt: null }),
+  };
+  let log;
+  try {
+    log = await AttendanceLog.findOneAndUpdate(logFilter, logPayload, {
+      new: true,
+      upsert: !isClockOut,
+      setDefaultsOnInsert: true,
+    });
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+    const current = await AttendanceLog.findOne({
       entityType: logPayload.entityType,
       entityId: logPayload.entityId,
       attendanceDate: logPayload.attendanceDate,
-    },
-    logPayload,
-    { new: true, upsert: true, setDefaultsOnInsert: true }
-  );
+    }).lean();
+    const alreadyRecorded = isClockOut ? Boolean(current?.clockOutAt) : Boolean(current?.clockInAt);
+    if (!alreadyRecorded) throw error;
+    response.status(409).json({
+      message: isClockOut ? 'You have already clocked out today.' : 'You have already clocked in today.',
+    });
+    return;
+  }
+  if (!log) {
+    response.status(409).json({
+      message: isClockOut ? 'You have already clocked out today.' : 'You have already clocked in today.',
+    });
+    return;
+  }
 
   emitRealtimeInvalidation(eventName, ['admin', 'clerk', 'teacher', 'employee']);
   response.json({ message: `${isClockOut ? 'Clock-out' : 'Clock-in'} recorded.`, log, setting });
@@ -792,28 +1354,139 @@ router.get('/my-clock-status', requireRole('admin', 'clerk', 'teacher', 'employe
   });
 });
 
+router.get('/my-summary', requireRole('teacher'), async (request, response) => {
+  const setting = await getSettings();
+  const today = todayKey(setting.timezone);
+  const person = await findDirectoryPerson({
+    entityType: 'teacher',
+    entityId: request.auth.username,
+  });
+  if (!person) {
+    response.status(404).json({ message: 'No linked teacher profile found for this account.' });
+    return;
+  }
+
+  const monthStart = `${today.slice(0, 7)}-01`;
+  const joinedOn = normalizeDateKey(person.joinDate);
+  const startDate = joinedOn && joinedOn > monthStart ? joinedOn : monthStart;
+  const logs = await AttendanceLog.find({
+    entityType: 'teacher',
+    entityId: person.entityId,
+    attendanceDate: { $gte: startDate, $lte: today },
+  })
+    .select('attendanceDate status')
+    .lean();
+  const summary = buildStaffAttendanceSummary({
+    logs,
+    monthStart: startDate,
+    today,
+    isOffDay: (date) => isOffDay(date, 'teacher', setting),
+  });
+
+  response.json({
+    ...summary,
+    displayName: person.displayName,
+    timezone: setting.timezone || DEFAULT_ATTENDANCE_TIMEZONE,
+  });
+});
+
+router.post('/override-tokens', requireRole('admin'), async (request, response) => {
+  const teacherUsername = upper(request.body.teacherUsername);
+  const requestedClassName = clean(request.body.className);
+  const attendanceDate = clean(request.body.attendanceDate);
+  const setting = await getSettings();
+  const today = todayKey(setting.timezone);
+
+  if (!teacherUsername || !requestedClassName || !isValidDateKey(attendanceDate)) {
+    response.status(400).json({
+      message: 'Teacher, class, and a valid attendance date are required.',
+    });
+    return;
+  }
+  if (attendanceDate >= today) {
+    response.status(400).json({ message: 'Override tokens are only for past attendance dates.' });
+    return;
+  }
+
+  const teacher = await User.findOne({
+    username: teacherUsername,
+    role: 'teacher',
+    isActive: true,
+  })
+    .select('username profile')
+    .lean();
+  const teacherClassName = getClassTeacherClassName(teacher?.profile || {});
+  if (
+    !teacher ||
+    teacher.profile?.teacherProfile?.isClassTeacher !== 'Yes' ||
+    !teacherClassName ||
+    normalizeClassName(teacherClassName) !== normalizeClassName(requestedClassName)
+  ) {
+    response.status(400).json({
+      message: 'Selected teacher is not the active class teacher for this class.',
+    });
+    return;
+  }
+
+  const { token, tokenHash } = createAttendanceOverrideToken();
+  const expiresAt = new Date(Date.now() + ATTENDANCE_OVERRIDE_TTL_MS);
+  const classKey = normalizeClassName(teacherClassName);
+
+  await AttendanceOverrideToken.updateMany(
+    {
+      teacherUsername,
+      classKey,
+      attendanceDate,
+      usedAt: null,
+      revokedAt: null,
+    },
+    { $set: { revokedAt: new Date() } }
+  );
+  await AttendanceOverrideToken.create({
+    tokenHash,
+    teacherUsername,
+    classKey,
+    attendanceDate,
+    issuedBy: request.auth.username,
+    expiresAt,
+  });
+
+  response.status(201).json({
+    token,
+    expiresAt: expiresAt.toISOString(),
+    message: 'One-time attendance override token issued.',
+  });
+});
+
 router.post('/students/batch', requireRole('admin', 'clerk', 'teacher'), async (request, response) => {
   const setting = await getSettings();
   const attendanceDate = clean(request.body.attendanceDate) || todayKey(setting.timezone);
-  const className = clean(request.body.className);
+  let className = clean(request.body.className);
   const overrideToken = clean(request.body.adminOverrideToken);
-  const isHistorical = attendanceDate !== todayKey(setting.timezone);
+  const today = todayKey(setting.timezone);
+  const isHistorical = attendanceDate < today;
   const isTeacher = request.auth.role === 'teacher';
 
-  if (!className || !Array.isArray(request.body.records)) {
+  if (!className || !Array.isArray(request.body.records) || !request.body.records.length) {
     response.status(400).json({ message: 'Class and attendance records are required.' });
+    return;
+  }
+  if (!isValidDateKey(attendanceDate) || attendanceDate > today) {
+    response.status(400).json({ message: 'Attendance date must be a valid date no later than today.' });
     return;
   }
 
   if (isTeacher) {
-    const user = await User.findOne({ username: request.auth.username }).lean();
-    const assigned = clean(user?.profile?.teacherProfile?.assignedClassTeacherFor || user?.profile?.assignedClassTeacherFor);
-    if (assigned !== className) {
+    const assignedClass = getClassTeacherClassName(request.auth);
+    if (
+      !isAssignedClassTeacher(request.auth, className)
+    ) {
       response.status(403).json({ message: 'Only the assigned class teacher can update this class register.' });
       return;
     }
+    className = assignedClass;
     if (isHistorical && !overrideToken) {
-      response.status(403).json({ message: 'Historical edits require an Admin override token.' });
+      response.status(403).json({ message: 'A valid Admin-issued override token is required for past attendance.' });
       return;
     }
   }
@@ -824,23 +1497,41 @@ router.post('/students/batch', requireRole('admin', 'clerk', 'teacher'), async (
     });
     return;
   }
+
   const directory = await listDirectory();
   const studentsById = new Map(
     directory
-      .filter((item) => item.entityType === 'student' && item.className === className)
+      .filter(
+        (item) =>
+          item.entityType === 'student' &&
+          normalizeClassName(item.className) === normalizeClassName(className)
+      )
       .map((item) => [item.entityId, item])
   );
   const scannedAt = new Date();
   const writes = [];
   const notifyTargets = [];
+  const seenEntityIds = new Set();
 
   for (const record of request.body.records) {
     const entityId = upper(record.entityId || record.admissionNumber);
+    if (!entityId) {
+      response.status(400).json({
+        message: 'Attendance records must include a student identifier. No records were saved.',
+      });
+      return;
+    }
+    if (seenEntityIds.has(entityId)) continue;
+    seenEntityIds.add(entityId);
     const person = studentsById.get(entityId);
-    if (!person) continue;
+    const status = clean(record.status).toLowerCase();
+    if (!person || !['absent', 'present'].includes(status)) {
+      response.status(400).json({
+        message: 'Attendance records contain an unknown student or invalid status. No records were saved.',
+      });
+      return;
+    }
 
-    const status = clean(record.status).toLowerCase() === 'absent' ? 'absent' : 'present';
-    // Notify EVERY marked student — present as well as absent/half-day.
     notifyTargets.push({ admissionNumber: person.admissionNumber, status });
     const logPayload = buildLogPayload(
       person,
@@ -865,9 +1556,46 @@ router.post('/students/batch', requireRole('admin', 'clerk', 'teacher'), async (
     });
   }
 
-  if (writes.length) await AttendanceLog.bulkWrite(writes);
+  if (!writes.length) {
+    response.status(400).json({ message: 'No valid student attendance records were provided.' });
+    return;
+  }
 
-  // Notify each marked student — present, absent and half-day. Non-blocking.
+  let overrideApproval = null;
+  if (isTeacher && isHistorical) {
+    const consumed = await AttendanceOverrideToken.findOneAndUpdate(
+      buildAttendanceOverrideTokenFilter({
+        token: overrideToken,
+        teacherUsername: request.auth.username,
+        className,
+        attendanceDate,
+      }),
+      { $set: { usedAt: new Date(), usedBy: upper(request.auth.username) } },
+      { new: true }
+    ).lean();
+    if (!consumed) {
+      response.status(403).json({
+        message: 'Override token is invalid, expired, already used, or not valid for this teacher, class, and date.',
+      });
+      return;
+    }
+    overrideApproval = consumed;
+  }
+
+  if (overrideApproval) {
+    writes.forEach((write) => {
+      const payload = write.updateOne.update.$set;
+      payload.note = `Admin-approved historical attendance edit (${overrideApproval.issuedBy}).`;
+      payload.audit = {
+        ...payload.audit,
+        overrideTokenId: String(overrideApproval._id),
+        overrideIssuedBy: overrideApproval.issuedBy,
+      };
+    });
+  }
+
+  await AttendanceLog.bulkWrite(writes);
+
   for (const target of notifyTargets) {
     createNotification({
       title: 'Attendance Marked',
@@ -879,7 +1607,15 @@ router.post('/students/batch', requireRole('admin', 'clerk', 'teacher'), async (
     }).catch(() => {});
   }
 
-  const logs = await AttendanceLog.find({ attendanceDate, className, entityType: 'student' }).lean();
+  let savedLogsQuery = AttendanceLog.find({
+    attendanceDate,
+    className: classNameRegex(className),
+    entityType: 'student',
+  });
+  if (isTeacher) {
+    savedLogsQuery = savedLogsQuery.select('-fatherName -motherName -mobileNumber');
+  }
+  const logs = await savedLogsQuery.lean();
   emitRealtimeInvalidation(eventName, ['admin', 'clerk', 'teacher']);
   response.json({ message: `Saved ${writes.length} attendance records.`, count: writes.length, logs });
 });
@@ -896,6 +1632,25 @@ router.get('/logs', requireRole('admin', 'clerk', 'teacher', 'student'), async (
   if (request.query.entityType) query.entityType = clean(request.query.entityType).toLowerCase();
   if (request.query.entityId) query.entityId = upper(request.query.entityId);
 
+  if (request.auth.role === 'teacher') {
+    const assignedClass = getClassTeacherClassName(request.auth);
+    if (!assignedClass) {
+      response.status(403).json({ message: 'Attendance history is limited to class teachers.' });
+      return;
+    }
+    if (
+      (request.query.className &&
+        !isAssignedClassTeacher(request.auth, request.query.className)) ||
+      (request.query.entityType &&
+        clean(request.query.entityType).toLowerCase() !== 'student')
+    ) {
+      response.status(403).json({ message: 'You can only view student attendance for your assigned class.' });
+      return;
+    }
+    query.entityType = 'student';
+    query.className = classNameRegex(assignedClass);
+  }
+
   if (request.auth.role === 'student') {
     const user = await User.findOne({ username: request.auth.username }).lean();
     const profileIds = (user?.profile?.studentProfiles || [])
@@ -905,7 +1660,13 @@ router.get('/logs', requireRole('admin', 'clerk', 'teacher', 'student'), async (
     query.entityId = { $in: profileIds.length ? profileIds : [upper(request.auth.username.replace(/^STD-/, ''))] };
   }
 
-  const logs = await AttendanceLog.find(query).sort({ attendanceDate: -1, scannedAt: -1 }).limit(1200).lean();
+  let logQuery = AttendanceLog.find(query)
+    .sort({ attendanceDate: -1, scannedAt: -1 })
+    .limit(1200);
+  if (request.auth.role === 'teacher') {
+    logQuery = logQuery.select('-fatherName -motherName -mobileNumber');
+  }
+  const logs = await logQuery.lean();
   response.json({ logs });
 });
 
@@ -1174,16 +1935,40 @@ router.get('/staff-report', requireRole('admin', 'clerk'), async (request, respo
 router.get('/overview', requireRole('admin', 'clerk', 'teacher'), async (request, response) => {
   const settings = await getSettings();
   const date = clean(request.query.date) || todayKey(settings.timezone);
-  const className = clean(request.query.className);
+  let className = clean(request.query.className);
   const period = clean(request.query.period || 'monthly').toLowerCase();
+  const isTeacher = request.auth.role === 'teacher';
+  if (isTeacher) {
+    const assignedClass = getClassTeacherClassName(request.auth);
+    if (!assignedClass) {
+      response.status(403).json({ message: 'Student attendance is limited to class teachers.' });
+      return;
+    }
+    if (className && !isAssignedClassTeacher(request.auth, className)) {
+      response.status(403).json({ message: 'You are not allotted to this class.' });
+      return;
+    }
+    className = assignedClass;
+  }
+
+  const attendanceQuery = {
+    attendanceDate: date,
+    ...(className ? { className: classNameRegex(className) } : {}),
+    ...(isTeacher ? { entityType: 'student' } : {}),
+  };
+  const trendMatch = {
+    attendanceDate: { $gte: getPeriodRange(period, settings.timezone) },
+    ...(isTeacher
+      ? { className: classNameRegex(className), entityType: 'student' }
+      : {}),
+  };
   const [directory, logs, trend] = await Promise.all([
     listDirectory(),
-    AttendanceLog.find({
-      attendanceDate: date,
-      ...(className ? { className } : {}),
-    }).lean(),
+    AttendanceLog.find(attendanceQuery)
+      .select(isTeacher ? '-fatherName -motherName -mobileNumber' : '')
+      .lean(),
     AttendanceLog.aggregate([
-      { $match: { attendanceDate: { $gte: getPeriodRange(period, settings.timezone) } } },
+      { $match: trendMatch },
       {
         $group: {
           _id: '$attendanceDate',
@@ -1225,8 +2010,14 @@ router.get('/overview', requireRole('admin', 'clerk', 'teacher'), async (request
   };
   const roster = directory
     .filter((item) => item.entityType === 'student')
-    .filter((item) => !className || item.className === className)
-    .map((item) => ({ ...item, todayLog: logByKey.get(`${item.entityType}:${item.entityId}`) || null }));
+    .filter(
+      (item) =>
+        !className || normalizeClassName(item.className) === normalizeClassName(className)
+    )
+    .map((item) => ({
+      ...(isTeacher ? minimalTeacherRosterEntry(item) : item),
+      todayLog: logByKey.get(`${item.entityType}:${item.entityId}`) || null,
+    }));
   const counts = roster.reduce(
     (acc, item) => {
       const status = item.todayLog?.status || 'unmarked';
@@ -1242,11 +2033,15 @@ router.get('/overview', requireRole('admin', 'clerk', 'teacher'), async (request
     isStudentOffDay: isOffDay(date, 'student', settings),
     isTeacherOffDay: isOffDay(date, 'teacher', settings),
     counts,
-    roleSummary: {
-      clerk: buildCountsForType('clerk'),
-      teacher: buildCountsForType('teacher'),
-      student: buildCountsForType('student'),
-    },
+    ...(isTeacher
+      ? {}
+      : {
+          roleSummary: {
+            clerk: buildCountsForType('clerk'),
+            teacher: buildCountsForType('teacher'),
+            student: buildCountsForType('student'),
+          },
+        }),
     roster,
     logs,
     trend,

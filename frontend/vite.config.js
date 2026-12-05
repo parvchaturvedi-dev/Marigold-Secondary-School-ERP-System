@@ -23,6 +23,8 @@ const stripLocalOrigin = (proxy) => {
 const chunkNameFor = (id) => {
   if (id.includes('/node_modules/')) {
     if (id.includes('/three/') || id.includes('/@react-three/')) return undefined;
+    // Load the face-recognition and TensorFlow runtimes only when a scan starts.
+    if (id.includes('/@vladmandic/face-api/') || id.includes('/@tensorflow/')) return undefined;
     return 'vendor';
   }
   return undefined;

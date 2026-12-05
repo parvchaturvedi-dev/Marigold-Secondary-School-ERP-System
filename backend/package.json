@@ -11,8 +11,10 @@
     "sync:mongo-to-postgres": "node scripts/syncMongoToPostgres.js",
     "db:initialize-postgres": "node scripts/initializePostgresErpSchema.js",
     "db:initialize-empty-postgres": "node scripts/initializeEmptyPostgres.js",
+    "db:migrate-scholarship-exams": "node scripts/migrateScholarshipExamsPostgres.js",
     "migrate:cloudinary-to-postgres": "node scripts/migrateCloudinaryToPostgres.js",
-    "migrate:postgres-to-cloudinary": "node scripts/migratePostgresAssetsToCloudinary.js"
+    "migrate:postgres-to-cloudinary": "node scripts/migratePostgresAssetsToCloudinary.js",
+    "db:migration-ui": "node tools/db-migration/server.js"
   },
   "engines": {
     "node": "22.x"

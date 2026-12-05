@@ -432,6 +432,7 @@ const DocumentVault = ({ title = 'Documents Vault', subtitle = 'Private encrypte
             </p>
             <input
               type="password"
+              autoComplete="new-password"
               value={passphrase}
               onChange={(event) => setPassphrase(event.target.value)}
               placeholder="Minimum 8 characters"

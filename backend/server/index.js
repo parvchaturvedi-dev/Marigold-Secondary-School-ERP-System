@@ -11,11 +11,13 @@ import assistantRoutes from './routes/assistant.js';
 import classInfoRoutes from './routes/classInfo.js';
 import applicationRoutes from './routes/applications.js';
 import assignmentRoutes from './routes/assignments.js';
-import attendanceRoutes from './routes/attendance.js';
+import attendanceRoutes, { staffAttendancePublicRoutes } from './routes/attendance.js';
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
 import desktopSessionRoutes from './routes/desktopSessions.js';
 import examinationRoutes from './routes/examinations.js';
+import examPortalRoutes from './routes/examPortal.js';
+import scholarshipExamRoutes from './routes/scholarshipExams.js';
 import eventRoutes from './routes/events.js';
 import feesRoutes from './routes/fees.js';
 import gmailRoutes from './routes/gmail.js';
@@ -166,6 +168,8 @@ app.use('/api/public/web-results', publicWebResultsRouter);
 // Bearer header — they authenticate with a per-asset signed token instead, so
 // they must be mounted ahead of the global guard.
 app.use('/api/media', mediaRoutes);
+app.use('/api/public/staff-attendance', staffAttendancePublicRoutes);
+app.use('/api/scholarship-exams', scholarshipExamRoutes);
 app.use('/api', requireAuth);
 app.use('/api', maintenanceModeGuard);
 app.use('/api', (request, response, next) => {
@@ -210,6 +214,7 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/desktop-sessions', desktopSessionRoutes);
 app.use('/api/examinations', examinationRoutes);
+app.use('/api/exam-portal', examPortalRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/fees', feesRoutes);
 app.use('/api/gmail', gmailRoutes);
@@ -238,7 +243,7 @@ app.use((error, request, response, next) => {
   }
 
   const statusCode = error.statusCode || error.status || 500;
-  const isCorsError = /^CORS blocked/.test(error.message || '');
+  const isCorsError = /^CORS blocked/i.test(error.message || '');
 
   console.error('[api:error]', {
     method: request.method,

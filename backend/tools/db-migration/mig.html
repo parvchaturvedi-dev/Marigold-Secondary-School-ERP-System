@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Database migration · Destination</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/mig.js" defer></script>
+  </head>
+  <body>
+    <main class="panel">
+      <p class="eyebrow">MGPS ERP · Local-only utility</p>
+      <h1>1. Inspect destination</h1>
+      <p>Enter the existing PostgreSQL destination URL. It can be on this Ubuntu machine or a remote host. This step only checks its identity and connection; it does not change data.</p>
+      <div class="warning">
+        The next step can replace every user schema in this database. Both databases will be backed up first.
+        Put the ERP into maintenance mode before starting the migration.
+      </div>
+      <form id="target-form">
+        <label for="target-url">Destination PostgreSQL URL</label>
+        <input id="target-url" name="targetUrl" type="password" autocomplete="off" spellcheck="false" required>
+        <button type="submit">Inspect destination</button>
+      </form>
+      <section id="result" class="result" aria-live="polite"></section>
+      <a id="next" class="button hidden" href="/migrate.html">Continue to source and migration review</a>
+      <button id="reset" class="secondary" type="button">Clear in-memory URLs</button>
+      <p class="note">Use a direct, non-pooled URL. URLs are held only in this local process and cleared when the tool restarts or the session is reset.</p>
+    </main>
+  </body>
+</html>

@@ -55,6 +55,13 @@
           "color": "#E4002B"
         }
       ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow MGHUB to scan staff attendance QR codes.",
+          "recordAudioAndroid": false
+        }
+      ],
       "@react-native-community/datetimepicker",
       "expo-font",
       "expo-router"

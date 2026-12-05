@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   FileText,
@@ -8,6 +8,7 @@ import {
   Users,
 } from 'lucide-react';
 import ProfilePhotoUploader from '../../components/common/ProfilePhotoUploader';
+import { apiFetch } from '../../components/common/api';
 import {
   getTeacherClassSections,
   getTeacherDocuments,
@@ -23,6 +24,25 @@ const Profile = ({ session }) => {
   const subjects = getTeacherSubjectLoad(session);
   const documents = getTeacherDocuments(session);
   const [activeTab, setActiveTab] = useState('personal');
+  const [attendanceSummary, setAttendanceSummary] = useState(null);
+  const [attendanceSummaryError, setAttendanceSummaryError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    setAttendanceSummary(null);
+    setAttendanceSummaryError('');
+    apiFetch('/attendance/my-summary')
+      .then((summary) => {
+        if (active) setAttendanceSummary(summary);
+      })
+      .catch((error) => {
+        if (active) setAttendanceSummaryError(error.message);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [session?.username]);
 
   const tabs = [
     { id: 'personal', label: 'Personal', icon: UserRound },
@@ -53,7 +73,18 @@ const Profile = ({ session }) => {
             <MiniStat label="Classes" value={metrics.classes} />
             <MiniStat label="Students" value={metrics.students} />
             <MiniStat label="Subjects" value={metrics.subjects} />
-            <MiniStat label="Attendance" value={`${metrics.attendanceAverage}%`} />
+            <MiniStat
+              label="My Attendance"
+              value={
+                attendanceSummary
+                  ? attendanceSummary.schoolDays
+                    ? `${attendanceSummary.percentage}%`
+                    : '—'
+                  : attendanceSummaryError
+                    ? 'Unavailable'
+                    : 'Loading'
+              }
+            />
           </div>
         </div>
 
@@ -189,6 +220,12 @@ const Profile = ({ session }) => {
           </div>
         </div>
       </section>
+
+      {attendanceSummaryError && (
+        <p role="alert" className="text-xs font-bold text-rose-600">
+          Could not load your attendance summary: {attendanceSummaryError}
+        </p>
+      )}
 
       <section className="glass-card rounded-3xl p-5">
         <h3 className="text-sm font-black flex items-center gap-2 mb-4">

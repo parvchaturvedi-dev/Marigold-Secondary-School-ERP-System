@@ -1,0 +1,533 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { apiFetch } from '../../services/api';
+
+const endpoint = '/scholarship-exams/admin';
+const tabs = [
+  ['dashboard', 'Dashboard'],
+  ['management', 'Management'],
+  ['paper', 'Test Paper'],
+  ['enrolled', 'Enrolled List'],
+  ['results', 'Test Result'],
+];
+
+const emptyQuestion = () => ({
+  prompt: '',
+  optionsText: '',
+  correctOptionIndex: 0,
+  marks: 1,
+});
+const emptySection = () => ({ name: '', durationMinutes: 20, questions: [emptyQuestion()] });
+const emptyExam = () => ({
+  title: '',
+  academicSession: `${new Date().getFullYear()}-${String(new Date().getFullYear() + 1).slice(-2)}`,
+  status: 'draft',
+  instructions: '',
+  durationMode: 'whole_exam',
+  durationMinutes: 60,
+  sectionSwitchingEnabled: true,
+  classSchedules: [],
+  classPapers: [],
+});
+const localInputDate = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+const asIso = (value) => (value ? new Date(value).toISOString() : null);
+const durationLabel = (seconds = 0) => {
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${seconds % 60}s`;
+};
+
+function Field({ label, children, className = '' }) {
+  return (
+    <label className={`block ${className}`}>
+      <span className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+function ScholarshipExam() {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [overview, setOverview] = useState({ classes: [], exams: [], studentCount: 0, attemptCount: 0 });
+  const [students, setStudents] = useState([]);
+  const [newClassName, setNewClassName] = useState('');
+  const [studentClassFilter, setStudentClassFilter] = useState('');
+  const [search, setSearch] = useState('');
+  const [selectedExamId, setSelectedExamId] = useState('');
+  const [selectedClass, setSelectedClass] = useState('');
+  const [paperViewClass, setPaperViewClass] = useState('');
+  const [paperClassName, setPaperClassName] = useState('');
+  const [resultRows, setResultRows] = useState([]);
+  const [detailResult, setDetailResult] = useState(null);
+  const [examDraft, setExamDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const loadOverview = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await apiFetch(`${endpoint}/overview`);
+      setOverview(data);
+      setSelectedExamId((current) => current || data.exams[0]?.id || '');
+    } catch (loadError) {
+      setError(loadError.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadOverview(); }, [loadOverview]);
+
+  const loadStudents = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (studentClassFilter) params.set('className', studentClassFilter);
+      if (search.trim()) params.set('search', search.trim());
+      const data = await apiFetch(`${endpoint}/students?${params}`);
+      setStudents(data.students);
+    } catch (loadError) {
+      setError(loadError.message);
+    }
+  }, [search, studentClassFilter]);
+
+  useEffect(() => {
+    if (activeTab === 'enrolled') loadStudents();
+  }, [activeTab, loadStudents]);
+
+  const selectedExam = useMemo(
+    () => overview.exams.find((item) => item.id === selectedExamId) || null,
+    [overview.exams, selectedExamId]
+  );
+  const editablePaper = examDraft?.classPapers.find((paper) => paper.className === paperClassName);
+  const paperSections = selectedExam?.classSchedules.find((schedule) => schedule.className === paperViewClass)?.sections || [];
+
+  useEffect(() => {
+    if (activeTab !== 'results' || !selectedExamId || !selectedClass) return;
+    let active = true;
+    apiFetch(`${endpoint}/exams/${selectedExamId}/results/${encodeURIComponent(selectedClass)}`)
+      .then((data) => { if (active) setResultRows(data.students); })
+      .catch((loadError) => { if (active) setError(loadError.message); });
+    return () => { active = false; };
+  }, [activeTab, selectedClass, selectedExamId]);
+
+  useEffect(() => {
+    if (activeTab === 'paper' && selectedExam) {
+      setPaperViewClass((current) =>
+        selectedExam.classSchedules.some((schedule) => schedule.className === current)
+          ? current
+          : selectedExam.classSchedules[0]?.className || ''
+      );
+    }
+  }, [activeTab, selectedExam]);
+
+  const saveClass = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setNotice('');
+    try {
+      await apiFetch(`${endpoint}/classes`, { method: 'POST', body: { name: newClassName.trim() } });
+      setNewClassName('');
+      setNotice('Class added. Students can now select this class during signup.');
+      await loadOverview();
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openNewExam = () => {
+    const now = new Date();
+    const start = new Date(now.getTime() + 60 * 60_000);
+    const end = new Date(start.getTime() + 60 * 60_000);
+    const firstClass = overview.classes[0]?.name || '';
+    setExamDraft({
+      ...emptyExam(),
+      classSchedules: firstClass ? [{
+        className: firstClass,
+        startsAt: localInputDate(start),
+        endsAt: localInputDate(end),
+        resultReleaseAt: '',
+      }] : [],
+      classPapers: firstClass ? [{ className: firstClass, sections: [emptySection()] }] : [],
+    });
+    setPaperClassName(firstClass);
+  };
+
+  const openEditExam = (exam) => {
+    const classPapers = (exam.classPapers || exam.classSchedules.map((schedule) => ({
+      className: schedule.className,
+      sections: schedule.sections || [],
+    }))).map((paper) => ({
+      ...paper,
+      sections: paper.sections.map((section) => ({
+        ...section,
+        questions: section.questions.map((question) => ({
+          ...question,
+          optionsText: question.options.join('\n'),
+        })),
+      })),
+    }));
+    setExamDraft({
+      ...exam,
+      classSchedules: exam.classSchedules.map((schedule) => ({
+        ...schedule,
+        startsAt: localInputDate(schedule.startsAt),
+        endsAt: localInputDate(schedule.endsAt),
+        resultReleaseAt: localInputDate(schedule.resultReleaseAt),
+      })),
+      classPapers,
+    });
+    setPaperClassName(classPapers[0]?.className || '');
+  };
+
+  const saveExam = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const payload = {
+        ...examDraft,
+        classSchedules: examDraft.classSchedules.map((schedule) => ({
+          className: schedule.className,
+          startsAt: asIso(schedule.startsAt),
+          endsAt: asIso(schedule.endsAt),
+          resultReleaseAt: asIso(schedule.resultReleaseAt),
+        })),
+        classPapers: examDraft.classPapers.map((paper) => ({
+          className: paper.className,
+          sections: paper.sections.map((section) => ({
+            ...section,
+            questions: section.questions.map(({ optionsText, ...question }) => ({
+              ...question,
+              options: optionsText.split('\n').map((option) => option.trim()).filter(Boolean),
+            })),
+          })),
+        })),
+      };
+      const method = examDraft.id ? 'PUT' : 'POST';
+      const path = examDraft.id ? `${endpoint}/exams/${examDraft.id}` : `${endpoint}/exams`;
+      await apiFetch(path, { method, body: payload });
+      setExamDraft(null);
+      setNotice(examDraft.id ? 'Exam updated.' : 'Exam created.');
+      await loadOverview();
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const releaseResults = async (exam, schedule) => {
+    const next = !schedule.resultsReleased;
+    try {
+      await apiFetch(
+        `${endpoint}/exams/${exam.id}/results/${encodeURIComponent(schedule.className)}`,
+        { method: 'PATCH', body: { resultsReleased: next } }
+      );
+      setNotice(next ? `Results released for ${schedule.className}.` : `Results hidden for ${schedule.className}.`);
+      await loadOverview();
+    } catch (releaseError) {
+      setError(releaseError.message);
+    }
+  };
+
+  const removeExam = async (exam) => {
+    if (!window.confirm(`Delete "${exam.title}"? This is possible only before students start it.`)) return;
+    try {
+      await apiFetch(`${endpoint}/exams/${exam.id}`, { method: 'DELETE' });
+      setNotice('Exam deleted.');
+      setSelectedExamId('');
+      await loadOverview();
+    } catch (deleteError) {
+      setError(deleteError.message);
+    }
+  };
+
+  const showAttempt = async (attemptId) => {
+    try {
+      setDetailResult(await apiFetch(`${endpoint}/attempts/${attemptId}`));
+    } catch (detailError) {
+      setError(detailError.message);
+    }
+  };
+
+  const updateDraft = (key, value) => setExamDraft((draft) => ({ ...draft, [key]: value }));
+  const updateSchedule = (index, key, value) => {
+    if (key === 'className') setPaperClassName(value);
+    setExamDraft((draft) => {
+      const schedules = draft.classSchedules.map((schedule, row) => row === index ? { ...schedule, [key]: value } : schedule);
+      let papers = draft.classPapers;
+      if (key === 'className') {
+        const previousClass = draft.classSchedules[index]?.className;
+        if (previousClass && !schedules.some((schedule) => schedule.className === previousClass)) {
+          papers = papers.filter((paper) => paper.className !== previousClass);
+        }
+        if (value && !papers.some((paper) => paper.className === value)) {
+          papers = [...papers, { className: value, sections: [emptySection()] }];
+        }
+      }
+      return { ...draft, classSchedules: schedules, classPapers: papers };
+    });
+  };
+  const addSchedule = () => updateDraft('classSchedules', [...examDraft.classSchedules, {
+    className: '',
+    startsAt: '',
+    endsAt: '',
+    resultReleaseAt: '',
+  }]);
+  const removeSchedule = (index) => {
+    const classToRemove = examDraft.classSchedules[index]?.className;
+    updateDraft('classSchedules', examDraft.classSchedules.filter((_, row) => row !== index));
+    if (classToRemove && !examDraft.classSchedules.some((schedule, row) => row !== index && schedule.className === classToRemove)) {
+      updateDraft('classPapers', examDraft.classPapers.filter((paper) => paper.className !== classToRemove));
+      if (paperClassName === classToRemove) setPaperClassName('');
+    }
+  };
+  const updatePaperSections = (sections) => setExamDraft((draft) => ({
+    ...draft,
+    classPapers: draft.classPapers.map((paper) =>
+      paper.className === paperClassName ? { ...paper, sections } : paper
+    ),
+  }));
+  const updateSection = (sectionIndex, key, value) => {
+    const paper = examDraft?.classPapers.find((item) => item.className === paperClassName);
+    if (!paper) return;
+    updatePaperSections(paper.sections.map((section, index) =>
+      index === sectionIndex ? { ...section, [key]: value } : section
+    ));
+  };
+  const updateQuestion = (sectionIndex, questionIndex, key, value) => setExamDraft((draft) => ({
+    ...draft,
+    classPapers: draft.classPapers.map((paper) => paper.className !== paperClassName ? paper : ({
+      ...paper,
+      sections: paper.sections.map((section, index) => index !== sectionIndex ? section : ({
+        ...section,
+        questions: section.questions.map((question, row) => row === questionIndex ? { ...question, [key]: value } : question),
+      })),
+    })),
+  }));
+
+  return (
+    <div className="min-h-full space-y-5 pb-10 text-slate-800">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="m-0 text-xs font-black uppercase tracking-[.18em] text-indigo-600">Assessment Workspace</p>
+          <h1 className="mb-1 mt-2 text-3xl font-black">Scholarship Exam</h1>
+          <p className="m-0 text-sm text-slate-500">Create class-wise schedules and papers, enrol students, and publish results.</p>
+        </div>
+        <button type="button" onClick={loadOverview} className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold shadow-sm">Refresh</button>
+      </header>
+
+      <nav className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
+        {tabs.map(([id, label]) => (
+          <button key={id} type="button" onClick={() => setActiveTab(id)}
+            className={`rounded-xl px-4 py-2.5 text-sm font-bold transition ${activeTab === id ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}`}>
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      {(error || notice) && (
+        <div role={error ? 'alert' : 'status'} className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-semibold ${error ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+          <span>{error || notice}</span>
+          <button type="button" onClick={() => { setError(''); setNotice(''); }} aria-label="Dismiss message">×</button>
+        </div>
+      )}
+
+      {loading && <div className="rounded-2xl bg-white p-8 text-sm text-slate-500 shadow-sm">Loading scholarship exam workspace…</div>}
+
+      {!loading && activeTab === 'dashboard' && (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {[
+              ['Classes', overview.classes.length],
+              ['Exams', overview.exams.length],
+              ['Enrolled students', overview.studentCount],
+              ['Exam attempts', overview.attemptCount],
+            ].map(([label, count]) => (
+              <article key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <p className="m-0 text-sm font-semibold text-slate-500">{label}</p>
+                <p className="mb-0 mt-2 text-3xl font-black text-slate-900">{count}</p>
+              </article>
+            ))}
+          </div>
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div><h2 className="m-0 text-lg font-black">Exam schedule</h2><p className="m-0 mt-1 text-xs text-slate-500">Release results by class after checking the submissions.</p></div>
+              <button type="button" onClick={() => { openNewExam(); setActiveTab('management'); }} className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white">Create exam</button>
+            </div>
+            {overview.exams.length === 0 ? <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">Add a class and create the first exam schedule.</p> : (
+              <div className="space-y-3">
+                {overview.exams.map((exam) => (
+                  <article key={exam.id} className="rounded-xl border border-slate-100 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div><h3 className="m-0 font-extrabold">{exam.title}</h3><p className="m-0 mt-1 text-xs text-slate-500">{exam.academicSession} · {exam.status} · {exam.classSchedules.length} class papers</p></div>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" onClick={() => { setSelectedExamId(exam.id); setSelectedClass(exam.classSchedules[0]?.className || ''); setActiveTab('results'); }} className="rounded-lg border px-3 py-2 text-xs font-bold">View results</button>
+                        <button type="button" onClick={() => openEditExam(exam)} className="rounded-lg border px-3 py-2 text-xs font-bold">Edit</button>
+                        <button type="button" onClick={() => removeExam(exam)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700">Delete</button>
+                      </div>
+                    </div>
+                    <div className="mt-4 grid gap-2 md:grid-cols-2">
+                      {exam.classSchedules.map((schedule) => (
+                        <div key={schedule.className} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3">
+                          <div><p className="m-0 text-sm font-bold">{schedule.className}</p><p className="m-0 mt-1 text-xs text-slate-500">{new Date(schedule.startsAt).toLocaleString()} – {new Date(schedule.endsAt).toLocaleString()}</p><p className="m-0 text-xs text-slate-500">Result: {schedule.resultReleaseAt ? new Date(schedule.resultReleaseAt).toLocaleString() : 'Manual release'}</p></div>
+                          <button type="button" onClick={() => releaseResults(exam, schedule)} className={`rounded-lg px-3 py-2 text-xs font-bold ${schedule.resultsReleased ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-600 text-white'}`}>
+                            {schedule.resultsReleased ? 'Results released' : 'Release results'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+
+      {!loading && activeTab === 'management' && (
+        <div className="grid gap-5 xl:grid-cols-[320px_1fr]">
+          <section className="h-fit rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="m-0 text-lg font-black">Classes</h2>
+            <p className="mb-4 mt-1 text-xs text-slate-500">Students can sign up for classes listed here.</p>
+            <form onSubmit={saveClass} className="flex gap-2">
+              <input value={newClassName} onChange={(event) => setNewClassName(event.target.value)} maxLength={40} placeholder="e.g. Class 5" className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-500" required />
+              <button disabled={saving} className="rounded-xl bg-indigo-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">Add</button>
+            </form>
+            <ul className="mt-4 space-y-2 p-0">
+              {overview.classes.map((item) => <li key={item.id} className="flex justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm font-semibold">{item.name}</li>)}
+            </ul>
+          </section>
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="m-0 text-lg font-black">Exam setup</h2><p className="m-0 mt-1 text-xs text-slate-500">Set paper, schedules, durations, and instructions for each class.</p></div><button type="button" onClick={openNewExam} className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white">New exam</button></div>
+            <div className="space-y-2">
+              {overview.exams.map((exam) => <button key={exam.id} type="button" onClick={() => openEditExam(exam)} className="flex w-full items-center justify-between rounded-xl border border-slate-100 p-4 text-left hover:border-indigo-200"><span><strong>{exam.title}</strong><span className="ml-2 text-xs text-slate-500">{exam.academicSession} · {exam.status}</span></span><span className="text-xs font-bold text-indigo-600">Edit setup →</span></button>)}
+              {!overview.exams.length && <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No exams have been set up yet.</p>}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {!loading && activeTab === 'paper' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h2 className="m-0 text-lg font-black">Test Paper</h2><p className="m-0 mt-1 text-xs text-slate-500">Review each class's own questions, marks, and answer keys.</p></div><div className="flex flex-wrap gap-2"><select value={selectedExamId} onChange={(event) => { setSelectedExamId(event.target.value); setPaperViewClass(''); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm">{overview.exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}</select>{selectedExam && <select value={paperViewClass} onChange={(event) => setPaperViewClass(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm">{selectedExam.classSchedules.map((schedule) => <option key={schedule.className} value={schedule.className}>{schedule.className}</option>)}</select>}</div></div>
+          {paperSections.map((section, index) => (
+            <article key={section.id || section.name} className="mb-4 rounded-xl border border-slate-100 p-4">
+              <h3 className="m-0 font-extrabold">Section {index + 1}: {section.name} <span className="ml-2 text-xs font-medium text-slate-500">{section.durationMinutes ? `${section.durationMinutes} min` : 'Overall exam time'}</span></h3>
+              <ol className="mt-3 space-y-3 pl-5">
+                {section.questions.map((question, questionIndex) => <li key={question.id || questionIndex} className="pl-1"><p className="m-0 font-semibold">{question.prompt} <span className="text-xs text-slate-400">({question.marks} marks)</span></p><div className="mt-2 grid gap-1 sm:grid-cols-2">{question.options.map((option, optionIndex) => <p key={`${option}-${optionIndex}`} className={`m-0 rounded-md px-2 py-1 text-sm ${optionIndex === question.correctOptionIndex ? 'bg-emerald-50 font-bold text-emerald-800' : 'bg-slate-50 text-slate-600'}`}>{String.fromCharCode(65 + optionIndex)}. {option}{optionIndex === question.correctOptionIndex ? ' · Correct answer' : ''}</p>)}</div></li>)}
+              </ol>
+            </article>
+          ))}
+          {!overview.exams.length && <p className="text-sm text-slate-500">Create an exam and upload its questions.</p>}
+        </section>
+      )}
+
+      {!loading && activeTab === 'enrolled' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-4 flex flex-wrap items-end gap-3">
+            <div className="mr-auto"><h2 className="m-0 text-lg font-black">Enrolled students</h2><p className="m-0 mt-1 text-xs text-slate-500">Each student gets their own enrollment number; siblings share family contact details.</p></div>
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name / enrollment / contact" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
+            <select value={studentClassFilter} onChange={(event) => setStudentClassFilter(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All classes</option>{overview.classes.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}</select>
+          </div>
+          <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="border-b text-xs uppercase text-slate-500"><tr>{['Student', 'Enrollment no.', 'Class', 'Email', 'Mobile', 'Registered'].map((head) => <th key={head} className="px-3 py-3">{head}</th>)}</tr></thead><tbody>{students.map((student) => <tr key={student.id} className="border-b border-slate-100"><td className="px-3 py-3 font-bold">{student.name}</td><td className="px-3 py-3 font-mono text-xs">{student.enrollmentNumber}</td><td className="px-3 py-3">{student.className}</td><td className="px-3 py-3">{student.email}</td><td className="px-3 py-3">{student.mobile}</td><td className="px-3 py-3">{student.createdAt ? new Date(student.createdAt).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div>
+          {!students.length && <p className="py-8 text-center text-sm text-slate-500">No enrolled students found.</p>}
+        </section>
+      )}
+
+      {!loading && activeTab === 'results' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-end gap-3">
+            <div className="mr-auto"><h2 className="m-0 text-lg font-black">Class-wise test results</h2><p className="m-0 mt-1 text-xs text-slate-500">Inspect full papers and release/hide results by class.</p></div>
+            <select value={selectedExamId} onChange={(event) => { setSelectedExamId(event.target.value); setSelectedClass(''); }} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">Select exam</option>{overview.exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}</select>
+          </div>
+          {selectedExam && !selectedClass && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{selectedExam.classSchedules.map((schedule) => <article key={schedule.className} className="rounded-xl border border-slate-200 p-4"><p className="m-0 text-xs font-bold uppercase tracking-wider text-indigo-600">Class result card</p><h3 className="mb-1 mt-2 text-lg font-black">{schedule.className}</h3><p className="m-0 text-xs text-slate-500">{new Date(schedule.startsAt).toLocaleString()} – {new Date(schedule.endsAt).toLocaleString()}</p><p className="mb-3 mt-1 text-xs text-slate-500">Results: {schedule.resultsReleased ? 'Released / scheduled' : 'Coming soon'}</p><button type="button" onClick={() => setSelectedClass(schedule.className)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white">View students</button></article>)}</div>}
+          {selectedExam && selectedClass && <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-indigo-50 p-4"><div><button type="button" onClick={() => setSelectedClass('')} className="text-xs font-bold text-indigo-700">← All classes</button><h3 className="mb-0 mt-1 text-lg font-black">{selectedClass} results</h3></div><button type="button" onClick={() => releaseResults(selectedExam, selectedExam.classSchedules.find((schedule) => schedule.className === selectedClass))} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white">{selectedExam.classSchedules.find((schedule) => schedule.className === selectedClass)?.resultsReleased ? 'Hide results' : 'Release results'}</button></div>}
+          {selectedExam && !selectedClass && !selectedExam.classSchedules.length && <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">Add class schedules to this exam first.</p>}
+          {resultRows.map((row) => (
+            <article key={row.student.id} className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 p-4">
+              <div><h3 className="m-0 font-extrabold">{row.student.name}</h3><p className="m-0 mt-1 text-xs text-slate-500">{row.student.enrollmentNumber} · {row.status === 'submitted' ? `Submitted ${row.attempt?.submittedAt ? new Date(row.attempt.submittedAt).toLocaleString() : ''}` : row.status.replace('_', ' ')}</p></div>
+              <div className="flex items-center gap-3">
+                {row.status === 'submitted' ? <div className="text-right"><p className="m-0 font-black">{row.score} / {row.totalMarks}</p><p className="m-0 text-xs text-slate-500">{row.percentage}%</p></div> : <span className="text-sm text-slate-400">No result yet</span>}
+                {row.attempt?.id && <button type="button" onClick={() => showAttempt(row.attempt.id)} className="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-700">Full result</button>}
+              </div>
+            </article>
+          ))}
+          {selectedExam && selectedClass && resultRows.length === 0 && <p className="py-8 text-center text-sm text-slate-500">No enrolled students in this class.</p>}
+        </section>
+      )}
+
+      {examDraft && (
+        <div className="fixed inset-0 z-[100] overflow-y-auto bg-slate-950/60 p-3 sm:p-8">
+          <form onSubmit={saveExam} className="mx-auto max-w-5xl rounded-2xl bg-white shadow-2xl">
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-5 py-4"><div><p className="m-0 text-xs font-black uppercase tracking-widest text-indigo-600">Scholarship exam management</p><h2 className="mb-0 mt-1 text-xl font-black">{examDraft.id ? 'Edit exam' : 'Create exam'}</h2></div><button type="button" onClick={() => setExamDraft(null)} className="rounded-lg px-3 py-2 text-xl text-slate-400" aria-label="Close">×</button></div>
+            <div className="space-y-6 p-5">
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field label="Exam title"><input required minLength={3} value={examDraft.title} onChange={(event) => updateDraft('title', event.target.value)} className="w-full rounded-xl border px-3 py-2.5" /></Field>
+                <Field label="Academic session"><input required value={examDraft.academicSession} onChange={(event) => updateDraft('academicSession', event.target.value)} className="w-full rounded-xl border px-3 py-2.5" /></Field>
+                <Field label="Status"><select value={examDraft.status} onChange={(event) => updateDraft('status', event.target.value)} className="w-full rounded-xl border px-3 py-2.5"><option value="draft">Draft</option><option value="published">Published</option><option value="closed">Closed</option></select></Field>
+                <Field label="Time setup"><select value={examDraft.durationMode} onChange={(event) => updateDraft('durationMode', event.target.value)} className="w-full rounded-xl border px-3 py-2.5"><option value="whole_exam">Whole exam duration</option><option value="per_section">Set time per section</option></select></Field>
+                <Field label="Duration (minutes)"><input required type="number" min="1" max="600" value={examDraft.durationMinutes} onChange={(event) => updateDraft('durationMinutes', Number(event.target.value))} className="w-full rounded-xl border px-3 py-2.5" /></Field>
+                <Field label="Section navigation"><select value={String(examDraft.sectionSwitchingEnabled)} onChange={(event) => updateDraft('sectionSwitchingEnabled', event.target.value === 'true')} className="w-full rounded-xl border px-3 py-2.5"><option value="true">Allow skipping unanswered questions</option><option value="false">Require answers before moving section</option></select></Field>
+                <Field label="Student instructions" className="md:col-span-2"><textarea rows="3" maxLength="10000" value={examDraft.instructions} onChange={(event) => updateDraft('instructions', event.target.value)} className="w-full rounded-xl border px-3 py-2.5" /></Field>
+              </div>
+
+              <section className="rounded-xl border border-slate-200 p-4">
+                <div className="mb-3 flex items-center justify-between"><div><h3 className="m-0 font-black">Class schedule</h3><p className="m-0 mt-1 text-xs text-slate-500">Each class gets its own test window, paper, and result release date.</p></div><button type="button" onClick={addSchedule} className="rounded-lg border px-3 py-2 text-xs font-bold">Add class schedule</button></div>
+                {examDraft.classSchedules.map((schedule, index) => <div key={index} className="mb-3 grid gap-3 rounded-xl bg-slate-50 p-3 md:grid-cols-2">
+                  <Field label="Class"><select required value={schedule.className} onChange={(event) => updateSchedule(index, 'className', event.target.value)} className="w-full rounded-lg border px-3 py-2"><option value="">Choose a class</option>{overview.classes.map((item) => <option key={item.id} value={item.name} disabled={examDraft.classSchedules.some((other, row) => row !== index && other.className === item.name)}>{item.name}</option>)}</select></Field>
+                  <Field label="Exam starts"><input required type="datetime-local" value={schedule.startsAt} onChange={(event) => updateSchedule(index, 'startsAt', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
+                  <Field label="Exam closes (auto-submit deadline)"><input required type="datetime-local" value={schedule.endsAt} onChange={(event) => updateSchedule(index, 'endsAt', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
+                  <Field label="Result release time (optional)"><input type="datetime-local" value={schedule.resultReleaseAt || ''} onChange={(event) => updateSchedule(index, 'resultReleaseAt', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
+                  {examDraft.classSchedules.length > 1 && <button type="button" onClick={() => removeSchedule(index)} className="justify-self-start text-xs font-bold text-rose-700">Remove class</button>}
+                </div>)}
+                {!examDraft.classSchedules.length && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Add at least one class schedule to create an exam.</p>}
+              </section>
+
+              <section className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="m-0 font-black">Class-wise Test Paper</h3><p className="m-0 mt-1 text-xs text-slate-500">Every scheduled class has a separate paper and answer key.</p></div><div className="flex gap-2"><select value={paperClassName} onChange={(event) => setPaperClassName(event.target.value)} className="rounded-lg border px-3 py-2 text-sm"><option value="">Choose scheduled class</option>{examDraft.classSchedules.filter((schedule) => schedule.className).map((schedule) => <option key={schedule.className} value={schedule.className}>{schedule.className}</option>)}</select><button type="button" disabled={!editablePaper} onClick={() => updatePaperSections([...editablePaper.sections, emptySection()])} className="rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-40">Add section</button></div></div>
+                {!examDraft.classSchedules.some((schedule) => schedule.className) && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Add a class schedule before entering its test paper.</p>}
+                {editablePaper?.sections.map((section, sectionIndex) => <article key={section.id || sectionIndex} className="rounded-xl border border-slate-200 p-4">
+                  <div className="mb-4 grid gap-3 sm:grid-cols-[1fr_180px_auto]">
+                    <Field label={`Section ${sectionIndex + 1} name`}><input required value={section.name} onChange={(event) => updateSection(sectionIndex, 'name', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
+                    {examDraft.durationMode === 'per_section' && <Field label="Section minutes"><input required type="number" min="1" value={section.durationMinutes} onChange={(event) => updateSection(sectionIndex, 'durationMinutes', Number(event.target.value))} className="w-full rounded-lg border px-3 py-2" /></Field>}
+                    {editablePaper.sections.length > 1 && <button type="button" onClick={() => updatePaperSections(editablePaper.sections.filter((_, row) => row !== sectionIndex))} className="self-end pb-2 text-xs font-bold text-rose-700">Remove section</button>}
+                  </div>
+                  <div className="space-y-4">
+                    {section.questions.map((question, questionIndex) => <div key={question.id || questionIndex} className="grid gap-3 rounded-lg bg-slate-50 p-3 md:grid-cols-2">
+                      <Field label={`Question ${questionIndex + 1}`} className="md:col-span-2"><textarea required rows="2" value={question.prompt} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'prompt', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
+                      <Field label="Options (one per line)"><textarea required rows="4" value={question.optionsText} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'optionsText', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
+                      <div className="space-y-3"><Field label="Correct option number (starts at 1)"><input required type="number" min="1" value={Number(question.correctOptionIndex) + 1} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'correctOptionIndex', Number(event.target.value) - 1)} className="w-full rounded-lg border px-3 py-2" /></Field><Field label="Marks"><input required type="number" min="0.01" step="0.01" value={question.marks} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'marks', Number(event.target.value))} className="w-full rounded-lg border px-3 py-2" /></Field><button type="button" disabled={section.questions.length === 1} onClick={() => updateSection(sectionIndex, 'questions', section.questions.filter((_, row) => row !== questionIndex))} className="text-xs font-bold text-rose-700 disabled:opacity-30">Remove question</button></div>
+                    </div>)}
+                  </div>
+                  <button type="button" onClick={() => updateSection(sectionIndex, 'questions', [...section.questions, emptyQuestion()])} className="mt-3 rounded-lg border px-3 py-2 text-xs font-bold">Add question</button>
+                </article>)}
+                {paperClassName && editablePaper && !editablePaper.sections.length && <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">Add a section to the {paperClassName} paper.</p>}
+              </section>
+            </div>
+            <div className="sticky bottom-0 flex justify-end gap-2 border-t bg-white p-4"><button type="button" onClick={() => setExamDraft(null)} className="rounded-xl border px-4 py-2.5 text-sm font-bold">Cancel</button><button disabled={saving || !overview.classes.length} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Saving…' : 'Save exam'}</button></div>
+          </form>
+        </div>
+      )}
+
+      {detailResult && (
+        <div className="fixed inset-0 z-[110] overflow-y-auto bg-slate-950/60 p-3 sm:p-8">
+          <section className="mx-auto max-w-4xl rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
+            <div className="flex items-start justify-between"><div><p className="m-0 text-xs font-black uppercase tracking-widest text-indigo-600">Full result</p><h2 className="mb-0 mt-1 text-2xl font-black">{detailResult.student.name}</h2><p className="m-0 mt-1 text-sm text-slate-500">{detailResult.student.enrollmentNumber} · {detailResult.student.className}</p></div><button type="button" onClick={() => setDetailResult(null)} className="rounded-lg px-3 py-2 text-2xl text-slate-400" aria-label="Close">×</button></div>
+            <div className="my-5 grid gap-3 sm:grid-cols-3"><div className="rounded-xl bg-indigo-50 p-4"><p className="m-0 text-xs text-slate-500">Marks</p><p className="mb-0 mt-1 text-xl font-black">{detailResult.score} / {detailResult.totalMarks}</p></div><div className="rounded-xl bg-emerald-50 p-4"><p className="m-0 text-xs text-slate-500">Percentage</p><p className="mb-0 mt-1 text-xl font-black">{detailResult.percentage}%</p></div><div className="rounded-xl bg-slate-50 p-4"><p className="m-0 text-xs text-slate-500">Started / submitted</p><p className="mb-0 mt-1 text-sm font-bold">{new Date(detailResult.startedAt).toLocaleString()}<br />{detailResult.submittedAt ? new Date(detailResult.submittedAt).toLocaleString() : 'Not submitted'}</p></div></div>
+            {detailResult.sections.map((section, index) => <article key={section.name} className="mb-4 rounded-xl border p-4"><h3 className="m-0 font-black">{index + 1}. {section.name}<span className="ml-2 text-xs font-semibold text-slate-500">Time: {durationLabel(section.elapsedSeconds)}</span></h3><div className="mt-3 space-y-3">{section.questions.map((question, questionIndex) => <div key={questionIndex} className={`rounded-lg p-3 ${question.isCorrect ? 'bg-emerald-50' : 'bg-rose-50'}`}><p className="m-0 font-bold">{questionIndex + 1}. {question.prompt} <span className="text-xs font-medium">({question.marks} marks)</span></p><p className="mb-0 mt-1 text-sm">Student: {question.selectedOptionIndex === null ? 'Not answered' : question.options[question.selectedOptionIndex]}</p><p className="mb-0 text-sm">Correct: {question.options[question.correctOptionIndex]}</p></div>)}</div></article>)}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default ScholarshipExam;

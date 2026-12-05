@@ -27,7 +27,7 @@ import {
   saveStudentAttendanceBatch,
 } from "../api/attendanceApi";
 import { colors } from "../shared/theme/colors";
-import { gradients, glassColors, glassStyles } from "../shared/theme/glass";
+import { gradients, glassColors } from "../shared/theme/glass";
 import AuroraBackground from "../shared/components/AuroraBackground";
 import GlassCard from "../shared/components/GlassCard";
 import {
@@ -44,6 +44,7 @@ import {
 } from "./modules/shared/formKit";
 import { useTheme } from "../theme/ThemeContext";
 import MobileStaffAttendanceReport from "./MobileStaffAttendanceReport";
+import StaffAttendanceQrScanner from "./StaffAttendanceQrScanner";
 
 // Weekly-off toggles map day labels to JS getDay() weekday numbers (0 = Sunday).
 const WEEKDAYS = [
@@ -127,10 +128,12 @@ export default function AttendanceScreen({ role, onBack }) {
   const { user } = useAuth();
   const clockBanner = useBanner();
   const settingsBanner = useBanner();
+  const isSelfClockRole = ["clerk", "teacher", "employee"].includes(role);
   // Desk sub-menu tab. admin: students | staff | manage. clerk/teacher: my | class.
   const [activeTab, setActiveTab] = useState(role === "admin" ? "students" : "my");
   const [clockStatus, setClockStatus] = useState(null);
-  const [clockStatusLoading, setClockStatusLoading] = useState(false);
+  const [clockStatusLoading, setClockStatusLoading] = useState(isSelfClockRole);
+  const [clockStatusError, setClockStatusError] = useState("");
   const [date, setDate] = useState(todayKey());
   const [selectedClass, setSelectedClass] = useState("");
   const [overview, setOverview] = useState(null);
@@ -143,6 +146,7 @@ export default function AttendanceScreen({ role, onBack }) {
   const [saving, setSaving] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [overrideToken, setOverrideToken] = useState("");
+  const [attendanceQrScannerOpen, setAttendanceQrScannerOpen] = useState(false);
 
   const isAdmin = role === "admin";
   const isClerk = role === "clerk";
@@ -152,35 +156,38 @@ export default function AttendanceScreen({ role, onBack }) {
   const teacherClass = normalize(user?.assignedClassTeacherFor || user?.teacherProfile?.assignedClassTeacherFor);
   const canEditStudents = isAdmin || isClerk || (isTeacher && Boolean(teacherClass));
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      if (isEmployee) {
-        const settingsPayload = await apiRequest("/attendance/settings");
-        setOverview({ settings: settingsPayload, roster: [] });
-        setLogs([]);
-        setClassOptions([]);
-        return;
-      }
-      const className = isTeacher ? teacherClass : selectedClass;
-      const [overviewPayload, logPayload, directoryPayload] = await Promise.all([
-        isStudent ? Promise.resolve(null) : fetchAttendanceOverview({ date, className }),
-        fetchAttendanceLogs({
+  const fetchAttendanceData = useCallback(async () => {
+    if (isEmployee) {
+      const settingsPayload = await apiRequest("/attendance/settings");
+      return {
+        overview: { settings: settingsPayload, roster: [] },
+        logs: [],
+        draft: {},
+        classOptions: [],
+        settingsDraft: null,
+        defaultClass: "",
+      };
+    }
+
+    const className = isTeacher ? teacherClass : selectedClass;
+    const [overviewPayload, logPayload, directoryPayload] = await Promise.all([
+      isStudent ? Promise.resolve(null) : fetchAttendanceOverview({ date, className }),
+      fetchAttendanceLogs({
         date: isStudent ? undefined : date,
         period: isStudent ? "yearly" : "monthly",
         className: isStudent ? undefined : className,
         entityType: isStudent ? "student" : undefined,
-        }),
-        isStudent || isTeacher ? Promise.resolve({ rows: [] }) : fetchAttendanceDirectory({ type: "student" }),
-      ]);
+      }),
+      isStudent || isTeacher ? Promise.resolve({ rows: [] }) : fetchAttendanceDirectory({ type: "student" }),
+    ]);
 
-      setOverview(overviewPayload);
-      setLogs(logPayload.logs || []);
-      if (directoryPayload?.rows?.length) {
-        setClassOptions(Array.from(new Set(directoryPayload.rows.map((row) => row.className).filter(Boolean))).sort());
-      }
-      if (overviewPayload?.settings) {
-        setSettingsDraft({
+    const roster = overviewPayload?.roster || [];
+    const draftState = {};
+    roster.forEach((student) => {
+      draftState[student.entityId] = isPresentStatus(student.todayLog?.status) ? "present" : "absent";
+    });
+    const settingsDraftData = overviewPayload?.settings
+      ? {
           schoolAddress: overviewPayload.settings.schoolAddress || "",
           geofenceLatitude: String(overviewPayload.settings.geofenceLatitude ?? ""),
           geofenceLongitude: String(overviewPayload.settings.geofenceLongitude ?? ""),
@@ -202,49 +209,109 @@ export default function AttendanceScreen({ role, onBack }) {
             ? overviewPayload.settings.teacherWeeklyOffDays
             : [],
           offDays: Array.isArray(overviewPayload.settings.offDays) ? overviewPayload.settings.offDays : [],
-        });
-      }
+        }
+      : null;
+    return {
+      overview: overviewPayload,
+      logs: logPayload.logs || [],
+      draft: draftState,
+      classOptions: directoryPayload?.rows?.length
+        ? Array.from(new Set(directoryPayload.rows.map((row) => row.className).filter(Boolean))).sort()
+        : null,
+      settingsDraft: settingsDraftData,
+      defaultClass:
+        !selectedClass && !isTeacher
+          ? roster.find((student) => student.className)?.className || ''
+          : '',
+    };
+  }, [date, isEmployee, isStudent, isTeacher, selectedClass, teacherClass]);
+
+  const applyAttendanceData = useCallback((data) => {
+    setOverview(data.overview);
+    setLogs(data.logs);
+    setDraft(data.draft);
+    if (data.classOptions) setClassOptions(data.classOptions);
+    if (data.settingsDraft) setSettingsDraft(data.settingsDraft);
+    if (data.defaultClass) setSelectedClass(data.defaultClass);
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      applyAttendanceData(await fetchAttendanceData());
     } catch (error) {
       Alert.alert("Attendance", error.message);
     } finally {
       setLoading(false);
     }
-  }, [date, isEmployee, isStudent, isTeacher, selectedClass, teacherClass]);
+  }, [applyAttendanceData, fetchAttendanceData]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let active = true;
+    Promise.resolve()
+      .then(() => {
+        if (active) setLoading(true);
+        return fetchAttendanceData();
+      })
+      .then((data) => {
+        if (active) applyAttendanceData(data);
+      })
+      .catch((error) => {
+        if (active) Alert.alert("Attendance", error.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
-  const isSelfClockRole = role === "clerk" || role === "teacher" || role === "employee";
+    return () => {
+      active = false;
+    };
+  }, [applyAttendanceData, fetchAttendanceData]);
+
+  const fetchClockStatus = useCallback(
+    () => (isSelfClockRole ? apiRequest("/attendance/my-clock-status") : Promise.resolve(null)),
+    [isSelfClockRole]
+  );
   const refetchClockStatus = useCallback(async () => {
     if (!isSelfClockRole) return;
     setClockStatusLoading(true);
+    setClockStatusError("");
     try {
-      const payload = await apiRequest("/attendance/my-clock-status");
+      const payload = await fetchClockStatus();
       setClockStatus(payload || null);
-    } catch {
+      setClockStatusError("");
+    } catch (error) {
       setClockStatus(null);
+      setClockStatusError(error.message || "Could not load attendance clock status.");
     } finally {
       setClockStatusLoading(false);
     }
-  }, [isSelfClockRole]);
+  }, [fetchClockStatus, isSelfClockRole]);
 
   useEffect(() => {
-    refetchClockStatus();
-  }, [refetchClockStatus]);
+    if (!isSelfClockRole) return undefined;
+    let active = true;
+    fetchClockStatus()
+      .then((payload) => {
+        if (active) {
+          setClockStatus(payload || null);
+          setClockStatusError("");
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setClockStatus(null);
+          setClockStatusError(error.message || "Could not load attendance clock status.");
+        }
+      })
+      .finally(() => {
+        if (active) setClockStatusLoading(false);
+      });
 
-  useEffect(() => {
-    const roster = overview?.roster || [];
-    const nextDraft = {};
-    roster.forEach((student) => {
-      nextDraft[student.entityId] = isPresentStatus(student.todayLog?.status) ? "present" : "absent";
-    });
-    setDraft(nextDraft);
-    if (!selectedClass && !isTeacher) {
-      const firstClass = roster.find((student) => student.className)?.className;
-      if (firstClass) setSelectedClass(firstClass);
-    }
-  }, [isTeacher, overview?.roster, selectedClass]);
+    return () => {
+      active = false;
+    };
+  }, [fetchClockStatus, isSelfClockRole]);
 
   const settings = overview?.settings || {};
   const className = isTeacher ? teacherClass : selectedClass;
@@ -379,8 +446,12 @@ export default function AttendanceScreen({ role, onBack }) {
     try {
       await saveAttendanceSettings({
         ...settingsDraft,
-        geofenceLatitude: Number(settingsDraft.geofenceLatitude),
-        geofenceLongitude: Number(settingsDraft.geofenceLongitude),
+        geofenceLatitude: String(settingsDraft.geofenceLatitude ?? "").trim()
+          ? Number(settingsDraft.geofenceLatitude)
+          : null,
+        geofenceLongitude: String(settingsDraft.geofenceLongitude ?? "").trim()
+          ? Number(settingsDraft.geofenceLongitude)
+          : null,
         geofenceRadiusMeters: Number(settingsDraft.geofenceRadiusMeters || 50),
       });
       // The backend returns 400 when a locked session start is changed — that
@@ -529,12 +600,15 @@ export default function AttendanceScreen({ role, onBack }) {
             {(isClerk || isTeacher || isEmployee) && activeTab === "my" && (
               <ClockCard
                 role={role}
+                onScanQr={() => setAttendanceQrScannerOpen(true)}
                 locationState={locationState}
                 onCheck={checkLocation}
                 onClock={handleClock}
                 saving={saving}
                 status={clockStatus}
                 statusLoading={clockStatusLoading}
+                statusError={clockStatusError}
+                onRefreshStatus={refetchClockStatus}
                 banner={clockBanner}
                 timezone={settings.timezone}
               />
@@ -571,6 +645,11 @@ export default function AttendanceScreen({ role, onBack }) {
           </>
         )}
       </ScrollView>
+
+      <StaffAttendanceQrScanner
+        visible={attendanceQrScannerOpen}
+        onClose={() => setAttendanceQrScannerOpen(false)}
+      />
 
       {canEditStudents && registerTabActive && roster.length > 0 && (
         <View style={styles.stickyBar}>
@@ -873,7 +952,20 @@ function SessionHolidayConfigurator({ settingsDraft, setSettingsDraft, savedSett
   );
 }
 
-function ClockCard({ role, locationState, onCheck, onClock, saving, status, statusLoading, banner, timezone }) {
+function ClockCard({
+  role,
+  onScanQr,
+  locationState,
+  onCheck,
+  onClock,
+  saving,
+  status,
+  statusLoading,
+  statusError,
+  onRefreshStatus,
+  banner,
+  timezone,
+}) {
   const enabled = Boolean(locationState.point?.inside && !locationState.point?.isMockLocation);
   const clockedIn = Boolean(status?.clockedIn);
   const clockedOut = Boolean(status?.clockedOut);
@@ -883,12 +975,25 @@ function ClockCard({ role, locationState, onCheck, onClock, saving, status, stat
     <GlassCard style={styles.card}>
       <Text style={styles.cardTitle}>My Attendance</Text>
       <Text style={styles.muted}>{role === "teacher" ? "Teacher" : role === "employee" ? "Employee" : "Clerk"} self-service clock-in and clock-out requires verified GPS.</Text>
+      <TouchableOpacity style={styles.secondaryButton} onPress={onScanQr}>
+        <Ionicons name="qr-code-outline" size={18} color={colors.primary} />
+        <Text style={styles.secondaryButtonText}>Scan office attendance QR</Text>
+      </TouchableOpacity>
 
       {!!banner?.error && <Banner type="error" message={banner.error} />}
       {!!banner?.success && <Banner type="success" message={banner.success} />}
 
-      {statusLoading && !status ? (
+      {statusError ? (
+        <View>
+          <Banner type="error" message={statusError} />
+          <TouchableOpacity style={styles.secondaryButton} onPress={onRefreshStatus} disabled={statusLoading}>
+            <Text style={styles.secondaryButtonText}>{statusLoading ? "Refreshing..." : "Retry attendance status"}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : statusLoading && !status ? (
         <ActivityIndicator color={colors.primary} style={{ marginVertical: 16 }} />
+      ) : status?.isOffDay ? (
+        <Text style={styles.muted}>Attendance is closed today (holiday / off day).</Text>
       ) : done ? (
         <View style={styles.doneCard}>
           <Ionicons name="checkmark-circle" size={30} color="#16A34A" />
@@ -922,7 +1027,7 @@ function ClockCard({ role, locationState, onCheck, onClock, saving, status, stat
           {/* Show ONLY the next valid action: Clock In if not yet in, else Clock Out. */}
           <TouchableOpacity
             activeOpacity={0.85}
-            disabled={!enabled || saving}
+            disabled={!enabled || saving || statusLoading}
             onPress={() => onClock(clockedIn ? "clock-out" : "clock-in")}
             style={[{ borderRadius: 16, overflow: "hidden" }, !enabled && styles.disabled]}
           >
@@ -1011,7 +1116,14 @@ function RegisterCard(props) {
         </View>
       ))}
       {!roster.length && <Text style={styles.emptyText}>No students found for this class and date.</Text>}
-      <DateModal visible={calendarOpen} date={date} onClose={() => setCalendarOpen(false)} onSave={setDate} max={todayKey()} />
+      {calendarOpen && (
+        <DateModal
+          date={date}
+          onClose={() => setCalendarOpen(false)}
+          onSave={setDate}
+          max={todayKey()}
+        />
+      )}
     </GlassCard>
   );
 }
@@ -1095,11 +1207,10 @@ function AccessDenied() {
   );
 }
 
-function DateModal({ visible, date, onClose, onSave, max }) {
+function DateModal({ date, onClose, onSave, max }) {
   const [value, setValue] = useState(date);
-  useEffect(() => setValue(date), [date, visible]);
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
         <GlassCard strong style={styles.modalCard}>
           <Text style={styles.cardTitle}>Select Date</Text>
