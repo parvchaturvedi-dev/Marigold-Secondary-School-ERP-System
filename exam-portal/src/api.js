@@ -1,4 +1,6 @@
-const configuredBase = String(import.meta.env.VITE_API_BASE_URL || '/api').trim().replace(/\/+$/, '');
+const configuredBase = String(
+  import.meta.env.PROD ? '/api' : import.meta.env.VITE_API_BASE_URL || '/api'
+).trim().replace(/\/+$/, '');
 const API_BASE = configuredBase.endsWith('/api') ? configuredBase : `${configuredBase}/api`;
 
 export const apiRequest = async (path, options = {}) => {
