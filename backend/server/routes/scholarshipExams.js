@@ -257,13 +257,16 @@ router.post('/students/login', loginLimiter, async (request, response) => {
   }
   const normalized = identifier.toLowerCase();
   let candidates;
+  let lookupType;
   if (enrollmentPattern.test(normalizeEnrollment(identifier))) {
+    lookupType = 'enrollment';
     candidates = await ScholarshipStudent.find({
       enrollmentNumber: normalizeEnrollment(identifier),
       isActive: true,
     }).select('+passwordHash');
   } else {
     const field = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ? 'email' : 'mobile';
+    lookupType = field;
     const value = field === 'mobile' ? identifier.replace(/[^\d+]/g, '') : normalized;
     candidates = await ScholarshipStudent.find({ [field]: value, isActive: true }).select('+passwordHash');
   }
@@ -274,6 +277,11 @@ router.post('/students/login', loginLimiter, async (request, response) => {
     }
   }
   if (validFamilies.size !== 1) {
+    console.warn('[scholarship-login] Rejected credentials', {
+      lookupType,
+      candidateCount: candidates.length,
+      matchingFamilyCount: validFamilies.size,
+    });
     response.status(401).json({ message: 'The login details do not match an active exam account.' });
     return;
   }
