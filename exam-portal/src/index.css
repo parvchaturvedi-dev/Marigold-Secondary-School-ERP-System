@@ -160,6 +160,52 @@ body {
   font-weight: 700;
 }
 
+@media (max-width: 640px) {
+  .exam-card-header {
+    gap: 8px;
+    padding: 16px 20px 12px;
+  }
+
+  .exam-card-title {
+    font-size: 18px;
+    line-height: 1.3;
+  }
+
+  .exam-card-session {
+    font-size: 13px;
+  }
+
+  .exam-status-pill {
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+
+  .exam-card-body {
+    padding: 18px 20px 16px;
+  }
+
+  .exam-card-date {
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 14px;
+  }
+
+  .exam-card-date .anticon {
+    margin-top: 3px;
+    font-size: 16px;
+  }
+
+  .exam-card-score,
+  .exam-card-result {
+    margin-left: 24px;
+    font-size: 13px;
+  }
+
+  .scholarship-exam-action {
+    width: 100%;
+  }
+}
+
 .scholarship-shell.theme-dark {
   background: #0b1220;
   color: #e2e8f0;

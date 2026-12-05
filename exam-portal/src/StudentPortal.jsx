@@ -1138,8 +1138,11 @@ function StudentPortal() {
             <Button className="!grid !h-10 !w-10 !shrink-0 !place-items-center lg:!hidden" aria-label="Open navigation" icon={<MenuOutlined />} onClick={() => setSidebarOpen(true)} />
             <img src={Logo} alt="Marigold School" className="h-9 w-9 shrink-0 object-contain lg:hidden" />
             <div className="min-w-0">
-              <p className="m-0 truncate text-xs font-bold uppercase tracking-wider text-indigo-600">MGPS Scholarship Exam</p>
-              <h1 className="m-0 truncate text-base font-bold text-slate-900">{currentPageTitle}</h1>
+              <p className="m-0 hidden truncate text-xs font-bold uppercase tracking-wider text-indigo-600 sm:block">MGPS Scholarship Exam</p>
+              <h1 className="m-0 truncate text-base font-bold text-slate-900">
+                <span className="sm:hidden">{page === 'home' ? 'My exams' : currentPageTitle}</span>
+                <span className="hidden sm:inline">{currentPageTitle}</span>
+              </h1>
               <p className="hidden truncate text-xs text-slate-500 sm:block">{currentPageDescription}</p>
             </div>
           </div>
@@ -1159,7 +1162,13 @@ function StudentPortal() {
               <p className="m-0 text-sm text-blue-100/80">{student.className} <span className="px-2">·</span> Enrollment number <strong className="text-white">{student.enrollmentNumber}</strong></p>
               <p className="mb-0 mt-2 text-xs text-blue-100/70">Keep your enrollment number safe. Use it with your password to sign in again.</p>
             </section>
-            <div className="mb-4 flex items-end justify-between gap-3"><div><h2 className="m-0 text-xl font-bold">Your exams</h2><p className="m-0 mt-1 text-sm text-slate-500">Only exams assigned to {student.className} appear here.</p></div><Button icon={<BookOutlined />} onClick={loadExams}>Refresh</Button></div>
+            <div className="exam-list-heading mb-4">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="m-0 text-xl font-bold">Your exams</h2>
+                <Button icon={<BookOutlined />} onClick={loadExams}>Refresh</Button>
+              </div>
+              <p className="m-0 mt-1 text-sm text-slate-500">Only exams assigned to {student.className} appear here.</p>
+            </div>
             <div className="exam-list-grid grid max-w-3xl gap-4">
               {exams.map((exam) => {
                 const available = exam.status === 'available' || exam.status === 'in_progress';
