@@ -1,6 +1,6 @@
-# MGPS Exam Office
+# MGPS Scholarship Exam Portal
 
-Standalone React + Vite portal for organising school examinations, scholarship tests, and city competitions. The app is JavaScript/JSX (no TypeScript), uses Tailwind CSS 4 utility classes for layout/styling and Ant Design components, and authenticates against the existing MGPS ERP API.
+Standalone React + Vite student portal for scholarship exam signup, login, exam attempts, and released results. Admin exam management stays in the ERP; this deployment serves students only. The app uses Tailwind CSS 4 utility classes and Ant Design components, and authenticates against the existing MGPS ERP API.
 
 ## Run locally
 
@@ -13,11 +13,11 @@ Standalone React + Vite portal for organising school examinations, scholarship t
    npm run dev
    ```
 
-3. Open `http://localhost:5174` and sign in with an existing ERP administrator (`ADM-...`) or clerk (`CLK-...`) account.
+3. Open `http://localhost:5174` for student signup/login. `/student` is also supported.
 
 The Vite development server proxies `/api` requests to `http://localhost:5000`. Copy `.env.example` to `.env.local` to override the backend target or API base URL.
 
-For a deployed portal, set `VITE_API_BASE_URL` to the ERP API origin with the `/api` suffix (for example `https://api.example.com/api`) and add the portal's exact origin to the backend `CORS_ORIGINS` configuration. Credentialed requests use the ERP's existing HTTP-only session cookie; no password or session token is stored by this frontend.
+For Vercel, set the project root directory to `exam-portal`, use the included `vercel.json` build/output settings, and set `VITE_API_BASE_URL` to the ERP API origin with the `/api` suffix (for example `https://api.example.com/api`). Add `https://scholarship.marigoldschoolbehror.com` to the backend `CORS_ORIGINS` configuration. Credentialed requests use the ERP's existing HTTP-only session cookie; no password or session token is stored by this frontend.
 
 ## Build
 

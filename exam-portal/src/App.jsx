@@ -951,10 +951,9 @@ function AdminPortalApp() {
 }
 
 export default function ExamPortal() {
-  const studentMode = window.location.pathname.startsWith('/student');
   return (
     <AntApp>
-      {studentMode ? <StudentPortal /> : <AdminPortalApp />}
+      <StudentPortal />
     </AntApp>
   );
 }

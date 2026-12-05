@@ -9,6 +9,7 @@ const tabs = [
   ['enrolled', 'Enrolled List'],
   ['results', 'Test Result'],
 ];
+const examSteps = ['Exam details', 'Class schedule', 'Time setup', 'Test paper', 'Review'];
 
 const emptyQuestion = () => ({
   prompt: '',
@@ -62,6 +63,7 @@ function ScholarshipExam() {
   const [resultRows, setResultRows] = useState([]);
   const [detailResult, setDetailResult] = useState(null);
   const [examDraft, setExamDraft] = useState(null);
+  const [examStep, setExamStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -156,6 +158,7 @@ function ScholarshipExam() {
       }] : [],
       classPapers: firstClass ? [{ className: firstClass, sections: [emptySection()] }] : [],
     });
+    setExamStep(0);
     setPaperClassName(firstClass);
   };
 
@@ -183,11 +186,78 @@ function ScholarshipExam() {
       })),
       classPapers,
     });
+    setExamStep(0);
     setPaperClassName(classPapers[0]?.className || '');
+  };
+
+  const validateExamDraft = (step) => {
+    if (step === 0 && examDraft.title.trim().length < 3) return 'Enter an exam title with at least 3 characters.';
+    if (step === 0 && !examDraft.academicSession.trim()) return 'Enter the academic session.';
+    if (step === 1) {
+      if (!examDraft.classSchedules.length) return 'Add at least one class schedule.';
+      for (const schedule of examDraft.classSchedules) {
+        if (!schedule.className || !schedule.startsAt || !schedule.endsAt) {
+          return 'Choose a class and set its start and closing time.';
+        }
+        if (new Date(schedule.endsAt) <= new Date(schedule.startsAt)) {
+          return `The closing time for ${schedule.className} must be after its start time.`;
+        }
+      }
+    }
+    if (step === 2 && examDraft.durationMode === 'whole_exam' &&
+      (!Number.isFinite(Number(examDraft.durationMinutes)) || Number(examDraft.durationMinutes) < 1)) {
+      return 'Set the whole-exam duration to at least 1 minute.';
+    }
+    if (step === 3) {
+      for (const schedule of examDraft.classSchedules) {
+        const paper = examDraft.classPapers.find((item) => item.className === schedule.className);
+        if (!paper?.sections.length) return `Add at least one section to the ${schedule.className} paper.`;
+        for (const section of paper.sections) {
+          if (!section.name.trim()) return `Enter a name for every section in ${schedule.className}.`;
+          if (examDraft.durationMode === 'per_section' &&
+            (!Number.isFinite(Number(section.durationMinutes)) || Number(section.durationMinutes) < 1)) {
+            return `Set a valid time for ${section.name} in ${schedule.className}.`;
+          }
+          if (!section.questions.length) return `Add at least one question to ${section.name}.`;
+          for (const question of section.questions) {
+            const options = question.optionsText.split('\n').map((option) => option.trim()).filter(Boolean);
+            if (!question.prompt.trim() || options.length < 2) {
+              return `Complete each question and add at least two options in ${section.name}.`;
+            }
+            if (!Number.isInteger(Number(question.correctOptionIndex)) ||
+              Number(question.correctOptionIndex) < 0 ||
+              Number(question.correctOptionIndex) >= options.length) {
+              return `Choose a valid correct option for a question in ${section.name}.`;
+            }
+            if (!Number.isFinite(Number(question.marks)) || Number(question.marks) <= 0) {
+              return `Set marks above zero for every question in ${section.name}.`;
+            }
+          }
+        }
+      }
+    }
+    return '';
+  };
+
+  const continueExamStep = () => {
+    const validationError = validateExamDraft(examStep);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+    setError('');
+    setExamStep((step) => Math.min(step + 1, examSteps.length - 1));
   };
 
   const saveExam = async (event) => {
     event.preventDefault();
+    const validationError = [0, 1, 2, 3].map(validateExamDraft).find(Boolean);
+    if (validationError) {
+      setError(validationError);
+      const stepWithError = [0, 1, 2, 3].find((step) => validateExamDraft(step) === validationError);
+      setExamStep(stepWithError ?? 0);
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -467,52 +537,248 @@ function ScholarshipExam() {
       {examDraft && (
         <div className="fixed inset-0 z-[100] overflow-y-auto bg-slate-950/60 p-3 sm:p-8">
           <form onSubmit={saveExam} className="mx-auto max-w-5xl rounded-2xl bg-white shadow-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-5 py-4"><div><p className="m-0 text-xs font-black uppercase tracking-widest text-indigo-600">Scholarship exam management</p><h2 className="mb-0 mt-1 text-xl font-black">{examDraft.id ? 'Edit exam' : 'Create exam'}</h2></div><button type="button" onClick={() => setExamDraft(null)} className="rounded-lg px-3 py-2 text-xl text-slate-400" aria-label="Close">×</button></div>
-            <div className="space-y-6 p-5">
-              <div className="grid gap-4 md:grid-cols-2">
-                <Field label="Exam title"><input required minLength={3} value={examDraft.title} onChange={(event) => updateDraft('title', event.target.value)} className="w-full rounded-xl border px-3 py-2.5" /></Field>
-                <Field label="Academic session"><input required value={examDraft.academicSession} onChange={(event) => updateDraft('academicSession', event.target.value)} className="w-full rounded-xl border px-3 py-2.5" /></Field>
-                <Field label="Status"><select value={examDraft.status} onChange={(event) => updateDraft('status', event.target.value)} className="w-full rounded-xl border px-3 py-2.5"><option value="draft">Draft</option><option value="published">Published</option><option value="closed">Closed</option></select></Field>
-                <Field label="Time setup"><select value={examDraft.durationMode} onChange={(event) => updateDraft('durationMode', event.target.value)} className="w-full rounded-xl border px-3 py-2.5"><option value="whole_exam">Whole exam duration</option><option value="per_section">Set time per section</option></select></Field>
-                <Field label="Duration (minutes)"><input required type="number" min="1" max="600" value={examDraft.durationMinutes} onChange={(event) => updateDraft('durationMinutes', Number(event.target.value))} className="w-full rounded-xl border px-3 py-2.5" /></Field>
-                <Field label="Section navigation"><select value={String(examDraft.sectionSwitchingEnabled)} onChange={(event) => updateDraft('sectionSwitchingEnabled', event.target.value === 'true')} className="w-full rounded-xl border px-3 py-2.5"><option value="true">Allow skipping unanswered questions</option><option value="false">Require answers before moving section</option></select></Field>
-                <Field label="Student instructions" className="md:col-span-2"><textarea rows="3" maxLength="10000" value={examDraft.instructions} onChange={(event) => updateDraft('instructions', event.target.value)} className="w-full rounded-xl border px-3 py-2.5" /></Field>
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-5 py-4">
+              <div>
+                <p className="m-0 text-xs font-black uppercase tracking-widest text-indigo-600">Step {examStep + 1} of {examSteps.length}</p>
+                <h2 className="mb-0 mt-1 text-xl font-black">{examDraft.id ? 'Edit exam' : 'Create scholarship exam'}</h2>
               </div>
-
-              <section className="rounded-xl border border-slate-200 p-4">
-                <div className="mb-3 flex items-center justify-between"><div><h3 className="m-0 font-black">Class schedule</h3><p className="m-0 mt-1 text-xs text-slate-500">Each class gets its own test window, paper, and result release date.</p></div><button type="button" onClick={addSchedule} className="rounded-lg border px-3 py-2 text-xs font-bold">Add class schedule</button></div>
-                {examDraft.classSchedules.map((schedule, index) => <div key={index} className="mb-3 grid gap-3 rounded-xl bg-slate-50 p-3 md:grid-cols-2">
-                  <Field label="Class"><select required value={schedule.className} onChange={(event) => updateSchedule(index, 'className', event.target.value)} className="w-full rounded-lg border px-3 py-2"><option value="">Choose a class</option>{overview.classes.map((item) => <option key={item.id} value={item.name} disabled={examDraft.classSchedules.some((other, row) => row !== index && other.className === item.name)}>{item.name}</option>)}</select></Field>
-                  <Field label="Exam starts"><input required type="datetime-local" value={schedule.startsAt} onChange={(event) => updateSchedule(index, 'startsAt', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
-                  <Field label="Exam closes (auto-submit deadline)"><input required type="datetime-local" value={schedule.endsAt} onChange={(event) => updateSchedule(index, 'endsAt', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
-                  <Field label="Result release time (optional)"><input type="datetime-local" value={schedule.resultReleaseAt || ''} onChange={(event) => updateSchedule(index, 'resultReleaseAt', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
-                  {examDraft.classSchedules.length > 1 && <button type="button" onClick={() => removeSchedule(index)} className="justify-self-start text-xs font-bold text-rose-700">Remove class</button>}
-                </div>)}
-                {!examDraft.classSchedules.length && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Add at least one class schedule to create an exam.</p>}
-              </section>
-
-              <section className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="m-0 font-black">Class-wise Test Paper</h3><p className="m-0 mt-1 text-xs text-slate-500">Every scheduled class has a separate paper and answer key.</p></div><div className="flex gap-2"><select value={paperClassName} onChange={(event) => setPaperClassName(event.target.value)} className="rounded-lg border px-3 py-2 text-sm"><option value="">Choose scheduled class</option>{examDraft.classSchedules.filter((schedule) => schedule.className).map((schedule) => <option key={schedule.className} value={schedule.className}>{schedule.className}</option>)}</select><button type="button" disabled={!editablePaper} onClick={() => updatePaperSections([...editablePaper.sections, emptySection()])} className="rounded-lg border px-3 py-2 text-xs font-bold disabled:opacity-40">Add section</button></div></div>
-                {!examDraft.classSchedules.some((schedule) => schedule.className) && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">Add a class schedule before entering its test paper.</p>}
-                {editablePaper?.sections.map((section, sectionIndex) => <article key={section.id || sectionIndex} className="rounded-xl border border-slate-200 p-4">
-                  <div className="mb-4 grid gap-3 sm:grid-cols-[1fr_180px_auto]">
-                    <Field label={`Section ${sectionIndex + 1} name`}><input required value={section.name} onChange={(event) => updateSection(sectionIndex, 'name', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
-                    {examDraft.durationMode === 'per_section' && <Field label="Section minutes"><input required type="number" min="1" value={section.durationMinutes} onChange={(event) => updateSection(sectionIndex, 'durationMinutes', Number(event.target.value))} className="w-full rounded-lg border px-3 py-2" /></Field>}
-                    {editablePaper.sections.length > 1 && <button type="button" onClick={() => updatePaperSections(editablePaper.sections.filter((_, row) => row !== sectionIndex))} className="self-end pb-2 text-xs font-bold text-rose-700">Remove section</button>}
-                  </div>
-                  <div className="space-y-4">
-                    {section.questions.map((question, questionIndex) => <div key={question.id || questionIndex} className="grid gap-3 rounded-lg bg-slate-50 p-3 md:grid-cols-2">
-                      <Field label={`Question ${questionIndex + 1}`} className="md:col-span-2"><textarea required rows="2" value={question.prompt} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'prompt', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
-                      <Field label="Options (one per line)"><textarea required rows="4" value={question.optionsText} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'optionsText', event.target.value)} className="w-full rounded-lg border px-3 py-2" /></Field>
-                      <div className="space-y-3"><Field label="Correct option number (starts at 1)"><input required type="number" min="1" value={Number(question.correctOptionIndex) + 1} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'correctOptionIndex', Number(event.target.value) - 1)} className="w-full rounded-lg border px-3 py-2" /></Field><Field label="Marks"><input required type="number" min="0.01" step="0.01" value={question.marks} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'marks', Number(event.target.value))} className="w-full rounded-lg border px-3 py-2" /></Field><button type="button" disabled={section.questions.length === 1} onClick={() => updateSection(sectionIndex, 'questions', section.questions.filter((_, row) => row !== questionIndex))} className="text-xs font-bold text-rose-700 disabled:opacity-30">Remove question</button></div>
-                    </div>)}
-                  </div>
-                  <button type="button" onClick={() => updateSection(sectionIndex, 'questions', [...section.questions, emptyQuestion()])} className="mt-3 rounded-lg border px-3 py-2 text-xs font-bold">Add question</button>
-                </article>)}
-                {paperClassName && editablePaper && !editablePaper.sections.length && <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">Add a section to the {paperClassName} paper.</p>}
-              </section>
+              <button type="button" onClick={() => setExamDraft(null)} className="rounded-lg px-3 py-2 text-xl text-slate-400" aria-label="Close">×</button>
             </div>
-            <div className="sticky bottom-0 flex justify-end gap-2 border-t bg-white p-4"><button type="button" onClick={() => setExamDraft(null)} className="rounded-xl border px-4 py-2.5 text-sm font-bold">Cancel</button><button disabled={saving || !overview.classes.length} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Saving…' : 'Save exam'}</button></div>
+
+            <div className="border-b bg-slate-50 px-5 py-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                {examSteps.map((label, index) => (
+                  <button
+                    key={label}
+                    type="button"
+                    disabled={index > examStep}
+                    onClick={() => { setExamStep(index); setError(''); }}
+                    className={`flex min-w-0 items-center gap-2 text-left text-xs font-bold disabled:cursor-not-allowed sm:text-sm ${index === examStep ? 'text-indigo-700' : index < examStep ? 'text-slate-600' : 'text-slate-400'}`}
+                  >
+                    <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${index === examStep ? 'bg-indigo-600 text-white' : index < examStep ? 'bg-indigo-100 text-indigo-700' : 'bg-white text-slate-400'}`}>
+                      {index < examStep ? '✓' : index + 1}
+                    </span>
+                    <span className="hidden sm:inline">{label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-slate-200">
+                <div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${((examStep + 1) / examSteps.length) * 100}%` }} />
+              </div>
+            </div>
+
+            <div className="min-h-[360px] space-y-5 p-5 sm:p-7">
+              {error && <p role="alert" className="m-0 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-800">{error}</p>}
+
+              {examStep === 0 && (
+                <section className="max-w-3xl space-y-5">
+                  <div>
+                    <h3 className="m-0 text-lg font-black">Start with the basics</h3>
+                    <p className="m-0 mt-1 text-sm text-slate-500">Students see the exam title and instructions before starting.</p>
+                  </div>
+                  <Field label="Exam title">
+                    <input autoFocus value={examDraft.title} onChange={(event) => updateDraft('title', event.target.value)} placeholder="e.g. MGPS Scholarship Exam" className="w-full rounded-xl border border-slate-300 px-4 py-3 text-base outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" />
+                  </Field>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Academic session">
+                      <input value={examDraft.academicSession} onChange={(event) => updateDraft('academicSession', event.target.value)} placeholder="2026-27" className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                    </Field>
+                    <Field label="Exam status">
+                      <select value={examDraft.status} onChange={(event) => updateDraft('status', event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                        <option value="draft">Draft — not visible to students</option>
+                        <option value="published">Published — available when scheduled</option>
+                        <option value="closed">Closed</option>
+                      </select>
+                    </Field>
+                  </div>
+                  <Field label="Instructions shown before the exam">
+                    <textarea rows="5" maxLength="10000" value={examDraft.instructions} onChange={(event) => updateDraft('instructions', event.target.value)} placeholder="Explain the rules, materials allowed, and how to submit." className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                  </Field>
+                </section>
+              )}
+
+              {examStep === 1 && (
+                <section className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="m-0 text-lg font-black">Set a separate exam window for each class</h3>
+                      <p className="m-0 mt-1 text-sm text-slate-500">Students can start during this window. The exam auto-submits at the closing time.</p>
+                    </div>
+                    <button type="button" disabled={!overview.classes.length} onClick={addSchedule} className="rounded-xl border border-indigo-200 px-4 py-2.5 text-sm font-bold text-indigo-700 disabled:opacity-40">+ Add class</button>
+                  </div>
+                  {!overview.classes.length && <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">Create a class in Management before scheduling an exam.</p>}
+                  {examDraft.classSchedules.map((schedule, index) => (
+                    <article key={index} className="rounded-2xl border border-slate-200 p-4 sm:p-5">
+                      <div className="mb-4 flex items-center justify-between">
+                        <h4 className="m-0 font-extrabold">Class schedule {index + 1}</h4>
+                        {examDraft.classSchedules.length > 1 && <button type="button" onClick={() => removeSchedule(index)} className="text-xs font-bold text-rose-700">Remove</button>}
+                      </div>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Field label="Class">
+                          <select value={schedule.className} onChange={(event) => updateSchedule(index, 'className', event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                            <option value="">Choose a class</option>
+                            {overview.classes.map((item) => <option key={item.id} value={item.name} disabled={examDraft.classSchedules.some((other, row) => row !== index && other.className === item.name)}>{item.name}</option>)}
+                          </select>
+                        </Field>
+                        <Field label="Exam starts">
+                          <input type="datetime-local" value={schedule.startsAt} onChange={(event) => updateSchedule(index, 'startsAt', event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                        </Field>
+                        <Field label="Exam closes (auto-submit)">
+                          <input type="datetime-local" value={schedule.endsAt} onChange={(event) => updateSchedule(index, 'endsAt', event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                        </Field>
+                        <Field label="Release result after (optional)">
+                          <input type="datetime-local" value={schedule.resultReleaseAt || ''} onChange={(event) => updateSchedule(index, 'resultReleaseAt', event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                        </Field>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
+
+              {examStep === 2 && (
+                <section className="mx-auto max-w-3xl space-y-5">
+                  <div>
+                    <h3 className="m-0 text-lg font-black">How should the test timer work?</h3>
+                    <p className="m-0 mt-1 text-sm text-slate-500">The class closing time remains the final deadline in either mode.</p>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {[
+                      ['whole_exam', 'One timer for the whole exam', 'Students use one shared time limit across all sections.'],
+                      ['per_section', 'Separate time for every section', 'Set a time limit on each section in the next step.'],
+                    ].map(([value, title, description]) => (
+                      <button key={value} type="button" onClick={() => updateDraft('durationMode', value)} className={`rounded-2xl border-2 p-4 text-left transition ${examDraft.durationMode === value ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:border-slate-300'}`}>
+                        <span className="block font-extrabold">{title}</span>
+                        <span className="mt-1 block text-sm text-slate-500">{description}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {examDraft.durationMode === 'whole_exam' && (
+                    <Field label="Whole-exam time limit (minutes)">
+                      <input type="number" min="1" max="600" value={examDraft.durationMinutes} onChange={(event) => updateDraft('durationMinutes', Number(event.target.value))} className="w-full max-w-xs rounded-xl border border-slate-300 px-3 py-2.5" />
+                    </Field>
+                  )}
+                  <Field label="Can students move between sections?">
+                    <select value={String(examDraft.sectionSwitchingEnabled)} onChange={(event) => updateDraft('sectionSwitchingEnabled', event.target.value === 'true')} className="w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                      <option value="true">Yes — allow section switching</option>
+                      <option value="false">No — keep students in the current section</option>
+                    </select>
+                  </Field>
+                </section>
+              )}
+
+              {examStep === 3 && (
+                <section className="space-y-5">
+                  <div>
+                    <h3 className="m-0 text-lg font-black">Build each class's test paper</h3>
+                    <p className="m-0 mt-1 text-sm text-slate-500">Choose a class, add sections, then enter questions and answer keys.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {examDraft.classSchedules.filter((schedule) => schedule.className).map((schedule) => (
+                      <button key={schedule.className} type="button" onClick={() => { setPaperClassName(schedule.className); setError(''); }} className={`rounded-full px-4 py-2 text-sm font-bold ${paperClassName === schedule.className ? 'bg-indigo-600 text-white' : 'border border-slate-200 bg-white text-slate-700'}`}>
+                        {schedule.className}
+                      </button>
+                    ))}
+                  </div>
+                  {editablePaper && (
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-indigo-50 p-4">
+                        <div>
+                          <p className="m-0 text-xs font-bold uppercase tracking-wide text-indigo-600">Paper for</p>
+                          <p className="m-0 mt-1 font-black">{paperClassName}</p>
+                        </div>
+                        <button type="button" onClick={() => updatePaperSections([...editablePaper.sections, emptySection()])} className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white">+ Add section</button>
+                      </div>
+                      {editablePaper.sections.map((section, sectionIndex) => (
+                        <article key={section.id || sectionIndex} className="space-y-4 rounded-2xl border border-slate-200 p-4 sm:p-5">
+                          <div className="grid gap-3 sm:grid-cols-[1fr_180px_auto]">
+                            <Field label={`Section ${sectionIndex + 1}`}>
+                              <input value={section.name} onChange={(event) => updateSection(sectionIndex, 'name', event.target.value)} placeholder="e.g. Mathematics" className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                            </Field>
+                            {examDraft.durationMode === 'per_section' && (
+                              <Field label="Time (minutes)">
+                                <input type="number" min="1" value={section.durationMinutes} onChange={(event) => updateSection(sectionIndex, 'durationMinutes', Number(event.target.value))} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                              </Field>
+                            )}
+                            {editablePaper.sections.length > 1 && <button type="button" onClick={() => updatePaperSections(editablePaper.sections.filter((_, row) => row !== sectionIndex))} className="self-end pb-3 text-xs font-bold text-rose-700">Remove section</button>}
+                          </div>
+                          {section.questions.map((question, questionIndex) => {
+                            const options = question.optionsText.split('\n').map((option) => option.trim()).filter(Boolean);
+                            return (
+                              <div key={question.id || questionIndex} className="grid gap-3 rounded-xl bg-slate-50 p-4 md:grid-cols-2">
+                                <Field label={`Question ${questionIndex + 1}`} className="md:col-span-2">
+                                  <textarea rows="2" value={question.prompt} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'prompt', event.target.value)} placeholder="Type the question" className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                                </Field>
+                                <Field label="Answer options (one per line)">
+                                  <textarea rows="4" value={question.optionsText} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'optionsText', event.target.value)} placeholder={'Option 1\\nOption 2\\nOption 3'} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                                </Field>
+                                <div className="space-y-3">
+                                  <Field label="Correct answer">
+                                    <select value={options.length && Number(question.correctOptionIndex) < options.length ? question.correctOptionIndex : ''} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'correctOptionIndex', Number(event.target.value))} className="w-full rounded-xl border border-slate-300 px-3 py-2.5">
+                                      <option value="">Choose correct option</option>
+                                      {options.map((option, optionIndex) => <option key={`${option}-${optionIndex}`} value={optionIndex}>{String.fromCharCode(65 + optionIndex)}. {option}</option>)}
+                                    </select>
+                                  </Field>
+                                  <Field label="Marks">
+                                    <input type="number" min="0.01" step="0.01" value={question.marks} onChange={(event) => updateQuestion(sectionIndex, questionIndex, 'marks', Number(event.target.value))} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                                  </Field>
+                                  <button type="button" disabled={section.questions.length === 1} onClick={() => updateSection(sectionIndex, 'questions', section.questions.filter((_, row) => row !== questionIndex))} className="text-xs font-bold text-rose-700 disabled:opacity-30">Remove question</button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                          <button type="button" onClick={() => updateSection(sectionIndex, 'questions', [...section.questions, emptyQuestion()])} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold">+ Add question</button>
+                        </article>
+                      ))}
+                    </>
+                  )}
+                </section>
+              )}
+
+              {examStep === 4 && (
+                <section className="mx-auto max-w-3xl space-y-5">
+                  <div>
+                    <h3 className="m-0 text-lg font-black">Review before saving</h3>
+                    <p className="m-0 mt-1 text-sm text-slate-500">Go back to any step if something needs changing.</p>
+                  </div>
+                  <article className="rounded-2xl border border-slate-200 p-5">
+                    <p className="m-0 text-xs font-bold uppercase tracking-wide text-indigo-600">Exam</p>
+                    <h4 className="mb-1 mt-2 text-xl font-black">{examDraft.title || 'Untitled exam'}</h4>
+                    <p className="m-0 text-sm text-slate-500">Session {examDraft.academicSession} · {examDraft.status} · {examDraft.durationMode === 'whole_exam' ? `${examDraft.durationMinutes} minutes total` : 'Timed sections'}</p>
+                    <p className="mb-0 mt-3 whitespace-pre-wrap text-sm text-slate-600">{examDraft.instructions || 'No student instructions added.'}</p>
+                  </article>
+                  <div className="space-y-3">
+                    {examDraft.classSchedules.map((schedule) => {
+                      const paper = examDraft.classPapers.find((item) => item.className === schedule.className);
+                      const questionCount = paper?.sections.reduce((count, section) => count + section.questions.length, 0) || 0;
+                      return (
+                        <article key={schedule.className} className="rounded-2xl border border-slate-200 p-4">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div>
+                              <h4 className="m-0 font-black">{schedule.className}</h4>
+                              <p className="m-0 mt-1 text-sm text-slate-500">{schedule.startsAt ? new Date(schedule.startsAt).toLocaleString() : 'Start not set'} – {schedule.endsAt ? new Date(schedule.endsAt).toLocaleString() : 'Closing time not set'}</p>
+                            </div>
+                            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">{paper?.sections.length || 0} sections · {questionCount} questions</span>
+                          </div>
+                          {schedule.resultReleaseAt && <p className="mb-0 mt-3 text-xs text-slate-500">Results release: {new Date(schedule.resultReleaseAt).toLocaleString()}</p>}
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </div>
+
+            <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t bg-white p-4">
+              <button type="button" onClick={() => setExamDraft(null)} className="rounded-xl px-4 py-2.5 text-sm font-bold text-slate-500">Cancel</button>
+              <div className="flex gap-2">
+                {examStep > 0 && <button type="button" onClick={() => { setExamStep((step) => step - 1); setError(''); }} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold">Back</button>}
+                {examStep < examSteps.length - 1 ? (
+                  <button type="button" onClick={continueExamStep} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white">Continue</button>
+                ) : (
+                  <button type="submit" disabled={saving} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Saving…' : examDraft.id ? 'Save changes' : 'Create exam'}</button>
+                )}
+              </div>
+            </div>
           </form>
         </div>
       )}
