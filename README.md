@@ -467,9 +467,10 @@ Sibling accounts share the family's email, mobile number, and password while
 keeping separate enrollment numbers. Password recovery is not available in this
 portal.
 
-On an existing PostgreSQL database, add the new exam tables before starting the
-updated backend with `npm --prefix backend run db:migrate-scholarship-exams`.
-The migration only creates missing tables; it does not delete or rewrite records.
+On an existing PostgreSQL database, add any new scholarship exam tables before
+starting the updated backend with `npm --prefix backend run db:migrate-scholarship-exams`.
+This includes the per-exam enrollment table. The migration only creates missing
+tables; it does not delete or rewrite records.
 
 ---
 

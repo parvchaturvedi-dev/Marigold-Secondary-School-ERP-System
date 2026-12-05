@@ -35,6 +35,7 @@ const classScheduleSchema = new mongoose.Schema(
     className: { type: String, required: true, trim: true },
     startsAt: { type: Date, required: true },
     endsAt: { type: Date, required: true },
+    enrollmentEndsAt: { type: Date, default: null },
     resultReleaseAt: { type: Date, default: null },
     resultsReleased: { type: Boolean, default: false },
   },

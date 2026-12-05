@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import rateLimit from 'express-rate-limit';
 import ScholarshipExam from '../models/ScholarshipExam.js';
 import ScholarshipExamAttempt from '../models/ScholarshipExamAttempt.js';
+import ScholarshipExamEnrollment from '../models/ScholarshipExamEnrollment.js';
 import ScholarshipExamClass from '../models/ScholarshipExamClass.js';
 import ScholarshipStudent from '../models/ScholarshipStudent.js';
 import { isMongoConnected } from '../db.js';
@@ -17,9 +18,11 @@ import { indianMobileLookupValues, normalizeIndianMobile } from '../utils/indian
 import { saveScholarshipStudentSession } from '../utils/scholarshipSession.js';
 import {
   completedSectionElapsedSeconds,
+  isScholarshipEnrollmentOpen,
   isScholarshipResultReleased,
   scoreScholarshipAttempt,
   sectionsForClass,
+  shouldShowScholarshipExam,
   toStudentPaper,
 } from '../utils/scholarshipExamLogic.js';
 import { emitRealtimeEvent } from '../realtime.js';
@@ -89,6 +92,7 @@ const asPublicExam = (exam, className) => {
     instructions: exam.instructions,
     startsAt: schedule.startsAt?.toISOString(),
     endsAt: schedule.endsAt?.toISOString(),
+    enrollmentEndsAt: schedule.enrollmentEndsAt?.toISOString() || null,
     resultReleaseAt: schedule.resultReleaseAt?.toISOString() || null,
     resultsReleased: schedule.resultsReleased,
     durationMode: exam.durationMode,
@@ -514,15 +518,25 @@ router.get('/students/exams', requireScholarshipStudent, async (request, respons
     status: 'published',
     'classSchedules.className': student.className,
   }).sort({ createdAt: -1 }).lean();
-  const attempts = await ScholarshipExamAttempt.find({
-    enrollmentNumber: student.enrollmentNumber,
-    examId: { $in: exams.map((exam) => exam._id) },
-  }).lean();
+  const examIds = exams.map((exam) => exam._id);
+  const [attempts, enrollments] = await Promise.all([
+    ScholarshipExamAttempt.find({
+      enrollmentNumber: student.enrollmentNumber,
+      examId: { $in: examIds },
+    }).lean(),
+    ScholarshipExamEnrollment.find({
+      enrollmentNumber: student.enrollmentNumber,
+      examId: { $in: examIds },
+    }).lean(),
+  ]);
   const attemptByExam = new Map(attempts.map((attempt) => [attempt.examId.toString(), attempt]));
-  response.json({
-    exams: exams.map((exam) => {
-      const publicExam = asPublicExam(exam, student.className);
+  const enrollmentByExam = new Map(enrollments.map((enrollment) => [enrollment.examId.toString(), enrollment]));
+  const studentExams = exams.flatMap((exam) => {
+      const schedule = exam.classSchedules.find((row) => row.className === student.className);
+      const enrollment = enrollmentByExam.get(exam._id.toString());
       const attempt = attemptByExam.get(exam._id.toString());
+      if (!shouldShowScholarshipExam(schedule, Boolean(enrollment), Boolean(attempt))) return [];
+      const publicExam = asPublicExam(exam, student.className);
       const now = Date.now();
       return {
         id: publicExam.id,
@@ -530,19 +544,74 @@ router.get('/students/exams', requireScholarshipStudent, async (request, respons
         academicSession: publicExam.academicSession,
         startsAt: publicExam.startsAt,
         endsAt: publicExam.endsAt,
+        enrollmentEndsAt: publicExam.enrollmentEndsAt || publicExam.endsAt,
+        enrolled: Boolean(enrollment || attempt),
+        enrolledAt: enrollment?.enrolledAt?.toISOString() || null,
+        canEnroll: !enrollment && !attempt && isScholarshipEnrollmentOpen(schedule, now),
         resultReleaseAt: publicExam.resultReleaseAt,
         resultsReleased: isScholarshipResultReleased(exam.classSchedules.find((row) => row.className === student.className)),
-        status: attempt?.status || (now < new Date(publicExam.startsAt).getTime()
-          ? 'upcoming'
-          : now > new Date(publicExam.endsAt).getTime()
-            ? 'closed'
-            : 'available'),
+        status: attempt?.status || (!enrollment
+          ? 'enrollment_open'
+          : now < new Date(publicExam.startsAt).getTime()
+            ? 'upcoming'
+            : now > new Date(publicExam.endsAt).getTime()
+              ? 'closed'
+              : 'available'),
         attemptId: attempt?._id.toString() || null,
         score: attempt?.status === 'submitted' ? attempt.score : null,
         totalMarks: attempt?.status === 'submitted' ? attempt.totalMarks : null,
       };
-    }),
-  });
+    });
+  response.json({ exams: studentExams });
+});
+
+router.post('/students/exams/:examId/enroll', requireScholarshipStudent, async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const student = request.scholarshipStudent;
+  const exam = await ScholarshipExam.findOne({
+    _id: request.params.examId,
+    status: 'published',
+    'classSchedules.className': student.className,
+  }).lean();
+  if (!exam) {
+    response.status(404).json({ message: 'Exam is not available for your class.' });
+    return;
+  }
+  const schedule = exam.classSchedules.find((item) => item.className === student.className);
+  if (!isScholarshipEnrollmentOpen(schedule)) {
+    response.status(409).json({ message: 'The enrollment period for this exam has ended.' });
+    return;
+  }
+  try {
+    const enrollment = await ScholarshipExamEnrollment.findOneAndUpdate(
+      { examId: exam._id, enrollmentNumber: student.enrollmentNumber },
+      {
+        $setOnInsert: {
+          examId: exam._id,
+          studentId: student._id,
+          enrollmentNumber: student.enrollmentNumber,
+          className: student.className,
+          enrolledAt: new Date(),
+        },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    );
+    response.status(201).json({
+      enrolled: true,
+      enrolledAt: enrollment.enrolledAt.toISOString(),
+    });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    const enrollment = await ScholarshipExamEnrollment.findOne({
+      examId: exam._id,
+      enrollmentNumber: student.enrollmentNumber,
+    }).lean();
+    if (!enrollment) throw error;
+    response.json({ enrolled: true, enrolledAt: enrollment.enrolledAt.toISOString() });
+  }
 });
 
 router.get('/students/exams/:examId', requireScholarshipStudent, async (request, response) => {
@@ -557,6 +626,20 @@ router.get('/students/exams/:examId', requireScholarshipStudent, async (request,
   }).lean();
   if (!exam) {
     response.status(404).json({ message: 'Exam paper not found for your class.' });
+    return;
+  }
+  const [enrollment, attempt] = await Promise.all([
+    ScholarshipExamEnrollment.exists({
+      examId: exam._id,
+      enrollmentNumber: request.scholarshipStudent.enrollmentNumber,
+    }),
+    ScholarshipExamAttempt.exists({
+      examId: exam._id,
+      enrollmentNumber: request.scholarshipStudent.enrollmentNumber,
+    }),
+  ]);
+  if (!enrollment && !attempt) {
+    response.status(403).json({ message: 'Enroll in this exam before viewing its instructions.' });
     return;
   }
   response.json({ exam: asPublicExam(exam, request.scholarshipStudent.className) });
@@ -672,6 +755,14 @@ router.post('/students/exams/:examId/start', requireScholarshipStudent, async (r
     return;
   }
   const schedule = exam.classSchedules.find((item) => item.className === student.className);
+  const enrollment = await ScholarshipExamEnrollment.exists({
+    examId: exam._id,
+    enrollmentNumber: student.enrollmentNumber,
+  });
+  if (!enrollment) {
+    response.status(403).json({ message: 'Enroll in this exam before starting it.' });
+    return;
+  }
   const now = new Date();
   if (now < schedule.startsAt || now >= schedule.endsAt) {
     response.status(409).json({ message: 'This exam is outside its scheduled availability window.' });
@@ -877,17 +968,25 @@ router.post('/students/attempts/:attemptId/submit', requireScholarshipStudent, a
 router.use('/admin', requireAuth, requireRole('admin'));
 
 router.get('/admin/overview', async (_request, response) => {
-  const [classes, exams, studentCount, attemptCount] = await Promise.all([
+  const [classes, exams, studentCount, attemptCount, examEnrollmentCount, examEnrollmentCounts] = await Promise.all([
     ScholarshipExamClass.find().sort({ name: 1 }).lean(),
     ScholarshipExam.find().sort({ createdAt: -1 }).lean(),
     ScholarshipStudent.countDocuments({ isActive: true }),
     ScholarshipExamAttempt.countDocuments(),
+    ScholarshipExamEnrollment.countDocuments(),
+    ScholarshipExamEnrollment.aggregate([
+      { $group: { _id: { examId: '$examId', className: '$className' }, count: { $sum: 1 } } },
+    ]),
   ]);
   const classCounts = await ScholarshipStudent.aggregate([
     { $match: { isActive: true } },
     { $group: { _id: '$className', count: { $sum: 1 } } },
   ]);
   const classCountByName = new Map(classCounts.map((item) => [item._id, item.count]));
+  const enrollmentCountByExamClass = new Map(examEnrollmentCounts.map((item) => [
+    `${item._id.examId.toString()}:${item._id.className}`,
+    item.count,
+  ]));
   response.json({
     classes: classes.map((item) => ({ id: item._id.toString(), name: item.name })),
     exams: exams.map((exam) => ({
@@ -900,9 +999,11 @@ router.get('/admin/overview', async (_request, response) => {
         className: schedule.className,
         startsAt: schedule.startsAt?.toISOString(),
         endsAt: schedule.endsAt?.toISOString(),
+        enrollmentEndsAt: schedule.enrollmentEndsAt?.toISOString() || null,
         resultReleaseAt: schedule.resultReleaseAt?.toISOString() || null,
         resultsReleased: schedule.resultsReleased,
-        registrationCount: classCountByName.get(schedule.className) || 0,
+        signupCount: classCountByName.get(schedule.className) || 0,
+        enrollmentCount: enrollmentCountByExamClass.get(`${exam._id.toString()}:${schedule.className}`) || 0,
         sections: serializeSections(sectionsForClass(exam, schedule.className)),
       })),
       durationMode: exam.durationMode,
@@ -916,6 +1017,7 @@ router.get('/admin/overview', async (_request, response) => {
     })),
     studentCount,
     attemptCount,
+    examEnrollmentCount,
   });
 });
 
@@ -988,6 +1090,11 @@ const validateExam = (body) => {
         Date.parse(schedule.endsAt) <= Date.parse(schedule.startsAt)) {
       return `Enter a valid start and end time for ${schedule.className}.`;
     }
+    if (schedule.enrollmentEndsAt &&
+        (!Number.isFinite(Date.parse(schedule.enrollmentEndsAt)) ||
+         Date.parse(schedule.enrollmentEndsAt) > Date.parse(schedule.endsAt))) {
+      return `The enrollment deadline for ${schedule.className} must be a valid time no later than the exam closing time.`;
+    }
   }
   const paperClasses = new Set();
   for (const paper of papers) {
@@ -1035,6 +1142,7 @@ const examFromBody = (body, username, previous = {}) => ({
       className: clean(schedule.className),
       startsAt: new Date(schedule.startsAt),
       endsAt: new Date(schedule.endsAt),
+      enrollmentEndsAt: schedule.enrollmentEndsAt ? new Date(schedule.enrollmentEndsAt) : null,
       resultReleaseAt: schedule.resultReleaseAt ? new Date(schedule.resultReleaseAt) : null,
       resultsReleased: oldSchedule?.resultsReleased || false,
     };
@@ -1117,19 +1225,15 @@ router.delete('/admin/exams/:examId', async (request, response) => {
     response.status(400).json({ message: 'Invalid exam ID.' });
     return;
   }
-  const [exam, hasAttempts] = await Promise.all([
-    ScholarshipExam.findById(request.params.examId),
-    ScholarshipExamAttempt.exists({ examId: request.params.examId }),
-  ]);
+  const exam = await ScholarshipExam.findById(request.params.examId);
   if (!exam) {
     response.status(404).json({ message: 'Exam not found.' });
     return;
   }
-  if (hasAttempts) {
-    response.status(409).json({ message: 'This exam already has attempts and cannot be deleted.' });
-    return;
-  }
+  await ScholarshipExamAttempt.deleteMany({ examId: exam._id });
+  await ScholarshipExamEnrollment.deleteMany({ examId: exam._id });
   await exam.deleteOne();
+  examUpdated();
   response.status(204).end();
 });
 
@@ -1180,6 +1284,40 @@ router.delete('/admin/students/:studentId', async (request, response) => {
   response.status(204).end();
 });
 
+router.patch('/admin/exams/:examId/enrollment/:className', async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const exam = await ScholarshipExam.findById(request.params.examId);
+  if (!exam) {
+    response.status(404).json({ message: 'Exam not found.' });
+    return;
+  }
+  const schedule = exam.classSchedules.find((item) => item.className === request.params.className);
+  if (!schedule) {
+    response.status(404).json({ message: 'Exam schedule for this class was not found.' });
+    return;
+  }
+  const enrollmentEndsAt = request.body.enrollmentEndsAt;
+  if (enrollmentEndsAt === null || enrollmentEndsAt === '') {
+    schedule.enrollmentEndsAt = null;
+  } else {
+    const parsedDeadline = Date.parse(enrollmentEndsAt);
+    if (!Number.isFinite(parsedDeadline) || parsedDeadline > schedule.endsAt.getTime()) {
+      response.status(400).json({ message: 'Set a valid enrollment deadline no later than the exam closing time, or leave it empty.' });
+      return;
+    }
+    schedule.enrollmentEndsAt = new Date(parsedDeadline);
+  }
+  await exam.save();
+  examUpdated();
+  response.json({
+    className: schedule.className,
+    enrollmentEndsAt: schedule.enrollmentEndsAt?.toISOString() || null,
+  });
+});
+
 router.patch('/admin/exams/:examId/results/:className', async (request, response) => {
   if (!isValidObjectId(request.params.examId)) {
     response.status(400).json({ message: 'Invalid exam ID.' });
@@ -1201,6 +1339,83 @@ router.patch('/admin/exams/:examId/results/:className', async (request, response
   response.json({ className: schedule.className, resultsReleased: schedule.resultsReleased });
 });
 
+router.get('/admin/exams/:examId/enrollments/:className', async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const exam = await ScholarshipExam.findById(request.params.examId).lean();
+  if (!exam) {
+    response.status(404).json({ message: 'Exam not found.' });
+    return;
+  }
+  const className = request.params.className;
+  if (!exam.classSchedules.some((schedule) => schedule.className === className)) {
+    response.status(404).json({ message: 'Exam schedule for this class was not found.' });
+    return;
+  }
+  const enrollments = await ScholarshipExamEnrollment.find({ examId: exam._id, className })
+    .sort({ enrolledAt: -1 })
+    .lean();
+  const students = await ScholarshipStudent.find({
+    _id: { $in: enrollments.map((enrollment) => enrollment.studentId) },
+  }).lean();
+  const studentById = new Map(students.map((student) => [student._id.toString(), student]));
+  response.json({
+    enrollments: enrollments.flatMap((enrollment) => {
+      const student = studentById.get(enrollment.studentId.toString());
+      if (!student) return [];
+      return [{
+        id: enrollment._id.toString(),
+        enrolledAt: enrollment.enrolledAt.toISOString(),
+        student: safeStudent(student),
+      }];
+    }),
+  });
+});
+
+router.get('/admin/exams/:examId/attempts/:className', async (request, response) => {
+  if (!isValidObjectId(request.params.examId)) {
+    response.status(400).json({ message: 'Invalid exam ID.' });
+    return;
+  }
+  const exam = await ScholarshipExam.findById(request.params.examId).lean();
+  if (!exam) {
+    response.status(404).json({ message: 'Exam not found.' });
+    return;
+  }
+  const className = request.params.className;
+  if (!exam.classSchedules.some((schedule) => schedule.className === className)) {
+    response.status(404).json({ message: 'Exam schedule for this class was not found.' });
+    return;
+  }
+  const attempts = await ScholarshipExamAttempt.find({ examId: exam._id, className })
+    .sort({ startedAt: -1 })
+    .lean();
+  const students = await ScholarshipStudent.find({
+    _id: { $in: attempts.map((attempt) => attempt.studentId) },
+  }).lean();
+  const studentById = new Map(students.map((student) => [student._id.toString(), student]));
+  response.json({
+    attempts: attempts.flatMap((attempt) => {
+      const student = studentById.get(attempt.studentId.toString());
+      if (!student) return [];
+      return [{
+        id: attempt._id.toString(),
+        status: attempt.status,
+        startedAt: attempt.startedAt.toISOString(),
+        submittedAt: attempt.submittedAt?.toISOString() || null,
+        score: attempt.score,
+        totalMarks: attempt.totalMarks,
+        percentage: attempt.status === 'submitted' && attempt.totalMarks
+          ? Math.round((attempt.score / attempt.totalMarks) * 10000) / 100
+          : null,
+        student: safeStudent(student),
+      }];
+    }),
+  });
+});
+
 router.get('/admin/exams/:examId/results/:className', async (request, response) => {
   if (!isValidObjectId(request.params.examId)) {
     response.status(400).json({ message: 'Invalid exam ID.' });
@@ -1212,14 +1427,24 @@ router.get('/admin/exams/:examId/results/:className', async (request, response) 
     return;
   }
   const className = request.params.className;
-  const students = await ScholarshipStudent.find({ className, isActive: true }).sort({ name: 1 }).lean();
-  const attempts = await ScholarshipExamAttempt.find({ examId: exam._id, className }).lean();
+  const [enrollments, attempts] = await Promise.all([
+    ScholarshipExamEnrollment.find({ examId: exam._id, className }).lean(),
+    ScholarshipExamAttempt.find({ examId: exam._id, className }).lean(),
+  ]);
+  const studentIds = [...new Set([
+    ...enrollments.map((enrollment) => enrollment.studentId.toString()),
+    ...attempts.map((attempt) => attempt.studentId.toString()),
+  ])];
+  const students = await ScholarshipStudent.find({ _id: { $in: studentIds } }).sort({ name: 1 }).lean();
+  const enrollmentByNumber = new Map(enrollments.map((enrollment) => [enrollment.enrollmentNumber, enrollment]));
   const attemptByEnrollment = new Map(attempts.map((attempt) => [attempt.enrollmentNumber, attempt]));
   response.json({
     students: students.map((student) => {
       const attempt = attemptByEnrollment.get(student.enrollmentNumber);
+      const enrollment = enrollmentByNumber.get(student.enrollmentNumber);
       return {
         student: safeStudent(student),
+        enrolledAt: enrollment?.enrolledAt?.toISOString() || null,
         status: attempt?.status || 'not_started',
         score: attempt?.status === 'submitted' ? attempt.score : null,
         totalMarks: attempt?.status === 'submitted' ? attempt.totalMarks : null,

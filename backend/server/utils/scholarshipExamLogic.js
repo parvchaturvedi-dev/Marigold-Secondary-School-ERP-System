@@ -17,6 +17,18 @@ export const isScholarshipResultReleased = (schedule, now = Date.now()) =>
   schedule?.resultsReleased === true &&
   (!schedule.resultReleaseAt || new Date(schedule.resultReleaseAt).getTime() <= now);
 
+export const isScholarshipEnrollmentOpen = (schedule, now = Date.now()) =>
+  Boolean(schedule?.endsAt) &&
+  now <= Math.min(
+    new Date(schedule.enrollmentEndsAt || schedule.endsAt).getTime(),
+    new Date(schedule.endsAt).getTime()
+  );
+
+export const shouldShowScholarshipExam = (schedule, isEnrolled, hasAttempt, now = Date.now()) =>
+  hasAttempt ||
+  isScholarshipEnrollmentOpen(schedule, now) ||
+  (isEnrolled && schedule?.endsAt && now <= new Date(schedule.endsAt).getTime());
+
 export const scoreScholarshipAttempt = (sections, answers) => {
   const answerByQuestion = new Map(
     answers.map((answer) => [answer.questionId.toString(), answer.selectedOptionIndex])

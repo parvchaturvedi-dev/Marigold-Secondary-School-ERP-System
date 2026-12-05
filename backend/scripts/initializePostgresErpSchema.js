@@ -22,6 +22,7 @@ import '../server/models/StaffAttendanceChallenge.js';
 import '../server/models/StaffFaceTemplate.js';
 import '../server/models/ScholarshipExam.js';
 import '../server/models/ScholarshipExamAttempt.js';
+import '../server/models/ScholarshipExamEnrollment.js';
 import '../server/models/ScholarshipExamClass.js';
 import '../server/models/ScholarshipStudent.js';
 import '../server/models/FraudAlert.js';

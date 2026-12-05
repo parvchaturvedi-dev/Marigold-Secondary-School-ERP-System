@@ -6,7 +6,9 @@ const tabs = [
   ['dashboard', 'Dashboard'],
   ['management', 'Management'],
   ['paper', 'Test Paper'],
-  ['enrolled', 'Enrolled List'],
+  ['signups', 'Signup List'],
+  ['exam-enrollments', 'Exam Enrollments'],
+  ['attempts', 'Exam Attempts'],
   ['results', 'Test Result'],
 ];
 const examSteps = ['Exam details', 'Class schedule', 'Time setup', 'Test paper', 'Review'];
@@ -58,8 +60,18 @@ function Field({ label, children, className = '' }) {
 
 function ScholarshipExam() {
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [overview, setOverview] = useState({ classes: [], exams: [], studentCount: 0, attemptCount: 0 });
+  const [overview, setOverview] = useState({
+    classes: [],
+    exams: [],
+    studentCount: 0,
+    examEnrollmentCount: 0,
+    attemptCount: 0,
+  });
   const [students, setStudents] = useState([]);
+  const [examEnrollments, setExamEnrollments] = useState([]);
+  const [examAttempts, setExamAttempts] = useState([]);
+  const [enrollmentDeadlineDrafts, setEnrollmentDeadlineDrafts] = useState({});
+  const [savingEnrollmentDeadline, setSavingEnrollmentDeadline] = useState('');
   const [newClassName, setNewClassName] = useState('');
   const [studentClassFilter, setStudentClassFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -83,7 +95,9 @@ function ScholarshipExam() {
     try {
       const data = await apiFetch(`${endpoint}/overview`);
       setOverview(data);
-      setSelectedExamId((current) => current || data.exams[0]?.id || '');
+      setSelectedExamId((current) => (
+        data.exams.some((exam) => exam.id === current) ? current : data.exams[0]?.id || ''
+      ));
     } catch (loadError) {
       setError(loadError.message);
     } finally {
@@ -106,7 +120,7 @@ function ScholarshipExam() {
   }, [search, studentClassFilter]);
 
   useEffect(() => {
-    if (activeTab === 'enrolled') loadStudents();
+    if (activeTab === 'signups') loadStudents();
   }, [activeTab, loadStudents]);
 
   const selectedExam = useMemo(
@@ -121,6 +135,24 @@ function ScholarshipExam() {
     let active = true;
     apiFetch(`${endpoint}/exams/${selectedExamId}/results/${encodeURIComponent(selectedClass)}`)
       .then((data) => { if (active) setResultRows(data.students); })
+      .catch((loadError) => { if (active) setError(loadError.message); });
+    return () => { active = false; };
+  }, [activeTab, selectedClass, selectedExamId]);
+
+  useEffect(() => {
+    if (activeTab !== 'exam-enrollments' || !selectedExamId || !selectedClass) return;
+    let active = true;
+    apiFetch(`${endpoint}/exams/${selectedExamId}/enrollments/${encodeURIComponent(selectedClass)}`)
+      .then((data) => { if (active) setExamEnrollments(data.enrollments); })
+      .catch((loadError) => { if (active) setError(loadError.message); });
+    return () => { active = false; };
+  }, [activeTab, selectedClass, selectedExamId]);
+
+  useEffect(() => {
+    if (activeTab !== 'attempts' || !selectedExamId || !selectedClass) return;
+    let active = true;
+    apiFetch(`${endpoint}/exams/${selectedExamId}/attempts/${encodeURIComponent(selectedClass)}`)
+      .then((data) => { if (active) setExamAttempts(data.attempts); })
       .catch((loadError) => { if (active) setError(loadError.message); });
     return () => { active = false; };
   }, [activeTab, selectedClass, selectedExamId]);
@@ -162,6 +194,7 @@ function ScholarshipExam() {
         className: firstClass,
         startsAt: localInputDate(start),
         endsAt: localInputDate(end),
+        enrollmentEndsAt: '',
         resultReleaseAt: '',
       }] : [],
       classPapers: firstClass ? [{ className: firstClass, sections: [emptySection()] }] : [],
@@ -190,6 +223,7 @@ function ScholarshipExam() {
         ...schedule,
         startsAt: localInputDate(schedule.startsAt),
         endsAt: localInputDate(schedule.endsAt),
+        enrollmentEndsAt: localInputDate(schedule.enrollmentEndsAt),
         resultReleaseAt: localInputDate(schedule.resultReleaseAt),
       })),
       classPapers,
@@ -209,6 +243,9 @@ function ScholarshipExam() {
         }
         if (new Date(schedule.endsAt) <= new Date(schedule.startsAt)) {
           return `The closing time for ${schedule.className} must be after its start time.`;
+        }
+        if (schedule.enrollmentEndsAt && new Date(schedule.enrollmentEndsAt) > new Date(schedule.endsAt)) {
+          return `The enrollment deadline for ${schedule.className} cannot be after its exam closing time.`;
         }
       }
     }
@@ -275,6 +312,7 @@ function ScholarshipExam() {
           className: schedule.className,
           startsAt: asIso(schedule.startsAt),
           endsAt: asIso(schedule.endsAt),
+          enrollmentEndsAt: asIso(schedule.enrollmentEndsAt),
           resultReleaseAt: asIso(schedule.resultReleaseAt),
         })),
         classPapers: examDraft.classPapers.map((paper) => ({
@@ -315,12 +353,43 @@ function ScholarshipExam() {
     }
   };
 
+  const saveEnrollmentDeadline = async (exam, schedule) => {
+    const key = `${exam.id}:${schedule.className}`;
+    const value = Object.prototype.hasOwnProperty.call(enrollmentDeadlineDrafts, key)
+      ? enrollmentDeadlineDrafts[key]
+      : localInputDate(schedule.enrollmentEndsAt);
+    setSavingEnrollmentDeadline(key);
+    setError('');
+    try {
+      await apiFetch(
+        `${endpoint}/exams/${exam.id}/enrollment/${encodeURIComponent(schedule.className)}`,
+        { method: 'PATCH', body: { enrollmentEndsAt: asIso(value) } }
+      );
+      setEnrollmentDeadlineDrafts((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      setNotice(value
+        ? `Enrollment deadline updated for ${schedule.className}.`
+        : `Enrollment will remain open until the exam closes for ${schedule.className}.`);
+      await loadOverview();
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSavingEnrollmentDeadline('');
+    }
+  };
+
   const removeExam = async (exam) => {
-    if (!window.confirm(`Delete "${exam.title}"? This is possible only before students start it.`)) return;
+    if (!window.confirm(`Permanently delete "${exam.title}" and all its exam enrollments, attempts, results, and history from every portal?`)) return;
     try {
       await apiFetch(`${endpoint}/exams/${exam.id}`, { method: 'DELETE' });
       setNotice('Exam deleted.');
       setSelectedExamId('');
+      setSelectedClass('');
+      setExamEnrollments([]);
+      setExamAttempts([]);
       await loadOverview();
     } catch (deleteError) {
       setError(deleteError.message);
@@ -376,6 +445,7 @@ function ScholarshipExam() {
     className: '',
     startsAt: '',
     endsAt: '',
+    enrollmentEndsAt: '',
     resultReleaseAt: '',
   }]);
   const removeSchedule = (index) => {
@@ -423,7 +493,14 @@ function ScholarshipExam() {
 
       <nav className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
         {tabs.map(([id, label]) => (
-          <button key={id} type="button" onClick={() => setActiveTab(id)}
+          <button key={id} type="button" onClick={() => {
+            setActiveTab(id);
+            if (['results', 'exam-enrollments', 'attempts'].includes(id) && selectedExam) {
+              setSelectedClass((current) => selectedExam.classSchedules.some((schedule) => schedule.className === current)
+                ? current
+                : selectedExam.classSchedules[0]?.className || '');
+            }
+          }}
             className={`rounded-xl px-4 py-2.5 text-sm font-bold transition ${activeTab === id ? 'bg-indigo-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}`}>
             {label}
           </button>
@@ -441,11 +518,12 @@ function ScholarshipExam() {
 
       {!loading && activeTab === 'dashboard' && (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
             {[
               ['Classes', overview.classes.length],
               ['Exams', overview.exams.length],
-              ['Enrolled students', overview.studentCount],
+              ['Student signups', overview.studentCount],
+              ['Exam enrollments', overview.examEnrollmentCount],
               ['Exam attempts', overview.attemptCount],
             ].map(([label, count]) => (
               <article key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -473,8 +551,38 @@ function ScholarshipExam() {
                     </div>
                     <div className="mt-4 grid gap-2 md:grid-cols-2">
                       {exam.classSchedules.map((schedule) => (
-                        <div key={schedule.className} className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3">
-                          <div><p className="m-0 text-sm font-bold">{schedule.className}</p><p className="m-0 mt-1 text-xs text-slate-500">{new Date(schedule.startsAt).toLocaleString()} – {new Date(schedule.endsAt).toLocaleString()}</p><p className="m-0 text-xs text-slate-500">Result: {schedule.resultReleaseAt ? new Date(schedule.resultReleaseAt).toLocaleString() : 'Manual release'}</p></div>
+                        <div key={schedule.className} className="space-y-3 rounded-lg bg-slate-50 p-3">
+                          <div>
+                            <p className="m-0 text-sm font-bold">{schedule.className}</p>
+                            <p className="m-0 mt-1 text-xs text-slate-500">{new Date(schedule.startsAt).toLocaleString()} – {new Date(schedule.endsAt).toLocaleString()}</p>
+                            <p className="m-0 text-xs text-slate-500">Exam enrollments: {schedule.enrollmentCount} · Signups: {schedule.signupCount}</p>
+                            <p className="m-0 text-xs text-slate-500">Result: {schedule.resultReleaseAt ? new Date(schedule.resultReleaseAt).toLocaleString() : 'Manual release'}</p>
+                          </div>
+                          <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+                            <label className="min-w-0">
+                              <span className="mb-1 block text-[11px] font-bold text-slate-500">Enrollment deadline · blank = exam close</span>
+                              <input
+                                type="datetime-local"
+                                max={localInputDate(schedule.endsAt)}
+                                value={Object.prototype.hasOwnProperty.call(enrollmentDeadlineDrafts, `${exam.id}:${schedule.className}`)
+                                  ? enrollmentDeadlineDrafts[`${exam.id}:${schedule.className}`]
+                                  : localInputDate(schedule.enrollmentEndsAt)}
+                                onChange={(event) => setEnrollmentDeadlineDrafts((current) => ({
+                                  ...current,
+                                  [`${exam.id}:${schedule.className}`]: event.target.value,
+                                }))}
+                                className="w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              disabled={savingEnrollmentDeadline === `${exam.id}:${schedule.className}`}
+                              onClick={() => saveEnrollmentDeadline(exam, schedule)}
+                              className="self-end rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-bold text-indigo-700 disabled:opacity-50"
+                            >
+                              {savingEnrollmentDeadline === `${exam.id}:${schedule.className}` ? 'Saving…' : 'Save deadline'}
+                            </button>
+                          </div>
                           <button type="button" onClick={() => releaseResults(exam, schedule)} className={`rounded-lg px-3 py-2 text-xs font-bold ${schedule.resultsReleased ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-600 text-white'}`}>
                             {schedule.resultsReleased ? 'Results released' : 'Release results'}
                           </button>
@@ -527,10 +635,10 @@ function ScholarshipExam() {
         </section>
       )}
 
-      {!loading && activeTab === 'enrolled' && (
+      {!loading && activeTab === 'signups' && (
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex flex-wrap items-end gap-3">
-            <div className="mr-auto"><h2 className="m-0 text-lg font-black">Enrolled students</h2><p className="m-0 mt-1 text-xs text-slate-500">Each student gets their own enrollment number; siblings share family contact details.</p></div>
+            <div className="mr-auto"><h2 className="m-0 text-lg font-black">Student signup list</h2><p className="m-0 mt-1 text-xs text-slate-500">This is the account signup list. Signing up alone does not enroll a student in an exam.</p></div>
             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name / enrollment / contact" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
             <select value={studentClassFilter} onChange={(event) => setStudentClassFilter(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All classes</option>{overview.classes.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}</select>
           </div>
@@ -579,7 +687,94 @@ function ScholarshipExam() {
               </tbody>
             </table>
           </div>
-          {!students.length && <p className="py-8 text-center text-sm text-slate-500">No enrolled students found.</p>}
+          {!students.length && <p className="py-8 text-center text-sm text-slate-500">No signed-up students found.</p>}
+        </section>
+      )}
+
+      {!loading && activeTab === 'exam-enrollments' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-end gap-3">
+            <div className="mr-auto"><h2 className="m-0 text-lg font-black">Exam enrollments</h2><p className="m-0 mt-1 text-xs text-slate-500">Only students listed here are allowed to start that exam.</p></div>
+            <select
+              aria-label="Select exam for enrollments"
+              value={selectedExamId}
+              onChange={(event) => {
+                const exam = overview.exams.find((item) => item.id === event.target.value);
+                setSelectedExamId(event.target.value);
+                setSelectedClass(exam?.classSchedules[0]?.className || '');
+              }}
+              className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
+            >
+              <option value="">Select exam</option>
+              {overview.exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}
+            </select>
+            <select
+              aria-label="Select class for enrollments"
+              value={selectedClass}
+              onChange={(event) => setSelectedClass(event.target.value)}
+              className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
+              disabled={!selectedExam}
+            >
+              <option value="">Select class</option>
+              {selectedExam?.classSchedules.map((schedule) => <option key={schedule.className} value={schedule.className}>{schedule.className}</option>)}
+            </select>
+          </div>
+          {examEnrollments.map((enrollment) => (
+            <article key={enrollment.id} className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 p-4">
+              <div>
+                <h3 className="m-0 font-extrabold">{enrollment.student.name}</h3>
+                <p className="m-0 mt-1 text-xs text-slate-500">{enrollment.student.enrollmentNumber} · {enrollment.student.className}</p>
+                <p className="m-0 mt-1 text-xs text-slate-500">{enrollment.student.email} · {formatStudentMobile(enrollment.student.mobile)}</p>
+              </div>
+              <p className="m-0 text-xs font-semibold text-slate-500">Enrolled {new Date(enrollment.enrolledAt).toLocaleString()}</p>
+            </article>
+          ))}
+          {selectedExam && selectedClass && !examEnrollments.length && <p className="py-8 text-center text-sm text-slate-500">No students have enrolled in this exam class yet.</p>}
+        </section>
+      )}
+
+      {!loading && activeTab === 'attempts' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-end gap-3">
+            <div className="mr-auto"><h2 className="m-0 text-lg font-black">Exam attempts</h2><p className="m-0 mt-1 text-xs text-slate-500">Only students who started the test appear here. Open an attempt for question-level detail.</p></div>
+            <select
+              aria-label="Select exam attempts"
+              value={selectedExamId}
+              onChange={(event) => {
+                const exam = overview.exams.find((item) => item.id === event.target.value);
+                setSelectedExamId(event.target.value);
+                setSelectedClass(exam?.classSchedules[0]?.className || '');
+              }}
+              className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
+            >
+              <option value="">Select exam</option>
+              {overview.exams.map((exam) => <option key={exam.id} value={exam.id}>{exam.title}</option>)}
+            </select>
+            <select
+              aria-label="Select class for exam attempts"
+              value={selectedClass}
+              onChange={(event) => setSelectedClass(event.target.value)}
+              className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
+              disabled={!selectedExam}
+            >
+              <option value="">Select class</option>
+              {selectedExam?.classSchedules.map((schedule) => <option key={schedule.className} value={schedule.className}>{schedule.className}</option>)}
+            </select>
+          </div>
+          {examAttempts.map((attempt) => (
+            <article key={attempt.id} className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 p-4">
+              <div>
+                <h3 className="m-0 font-extrabold">{attempt.student.name}</h3>
+                <p className="m-0 mt-1 text-xs text-slate-500">{attempt.student.enrollmentNumber} · {attempt.student.className} · {attempt.status.replace('_', ' ')}</p>
+                <p className="m-0 mt-1 text-xs text-slate-500">Started {new Date(attempt.startedAt).toLocaleString()}{attempt.submittedAt ? ` · Submitted ${new Date(attempt.submittedAt).toLocaleString()}` : ''}</p>
+              </div>
+              <div className="flex items-center gap-3">
+                {attempt.status === 'submitted' && <p className="m-0 text-right"><strong>{attempt.score} / {attempt.totalMarks}</strong><span className="block text-xs text-slate-500">{attempt.percentage}%</span></p>}
+                <button type="button" onClick={() => showAttempt(attempt.id)} className="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-700">Attempt detail</button>
+              </div>
+            </article>
+          ))}
+          {selectedExam && selectedClass && !examAttempts.length && <p className="py-8 text-center text-sm text-slate-500">No students have started this exam yet.</p>}
         </section>
       )}
 
@@ -696,6 +891,16 @@ function ScholarshipExam() {
                         </Field>
                         <Field label="Exam closes (auto-submit)">
                           <input type="datetime-local" value={schedule.endsAt} onChange={(event) => updateSchedule(index, 'endsAt', event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
+                        </Field>
+                        <Field label="Enrollment closes (optional)">
+                          <input
+                            type="datetime-local"
+                            max={schedule.endsAt}
+                            value={schedule.enrollmentEndsAt || ''}
+                            onChange={(event) => updateSchedule(index, 'enrollmentEndsAt', event.target.value)}
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2.5"
+                          />
+                          <span className="mt-1 block text-[11px] text-slate-500">Leave blank to accept enrollments until the exam closes. You can extend this deadline later from the dashboard.</span>
                         </Field>
                         <Field label="Release result after (optional)">
                           <input type="datetime-local" value={schedule.resultReleaseAt || ''} onChange={(event) => updateSchedule(index, 'resultReleaseAt', event.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2.5" />
@@ -827,6 +1032,7 @@ function ScholarshipExam() {
                             <div>
                               <h4 className="m-0 font-black">{schedule.className}</h4>
                               <p className="m-0 mt-1 text-sm text-slate-500">{schedule.startsAt ? new Date(schedule.startsAt).toLocaleString() : 'Start not set'} – {schedule.endsAt ? new Date(schedule.endsAt).toLocaleString() : 'Closing time not set'}</p>
+                              <p className="m-0 mt-1 text-xs text-slate-500">Enrollment closes: {schedule.enrollmentEndsAt ? new Date(schedule.enrollmentEndsAt).toLocaleString() : 'When the exam closes'}</p>
                             </div>
                             <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold">{paper?.sections.length || 0} sections · {questionCount} questions</span>
                           </div>

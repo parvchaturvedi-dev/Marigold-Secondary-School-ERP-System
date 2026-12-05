@@ -387,10 +387,27 @@ function StudentPortal() {
       return;
     }
     try {
+      if (!exam.enrolled) {
+        setError('Enroll in this exam before opening its instructions.');
+        return;
+      }
       const data = await apiRequest(`/scholarship-exams/students/exams/${exam.id}`);
       setInstructionExam(data.exam);
     } catch (examError) {
       setError(examError.message);
+    }
+  };
+
+  const enrollExam = async (exam) => {
+    setBusy(true);
+    setError('');
+    try {
+      await apiRequest(`/scholarship-exams/students/exams/${exam.id}/enroll`, { method: 'POST' });
+      await loadExams();
+    } catch (enrollError) {
+      setError(enrollError.message);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1167,17 +1184,18 @@ function StudentPortal() {
                 <h2 className="m-0 text-xl font-bold">Your exams</h2>
                 <Button icon={<BookOutlined />} onClick={loadExams}>Refresh</Button>
               </div>
-              <p className="m-0 mt-1 text-sm text-slate-500">Only exams assigned to {student.className} appear here.</p>
+              <p className="m-0 mt-1 text-sm text-slate-500">Enroll before the class deadline to take an exam. Completed exams remain in your history.</p>
             </div>
             <div className="exam-list-grid grid max-w-3xl gap-4">
               {exams.map((exam) => {
                 const available = exam.status === 'available' || exam.status === 'in_progress';
+                const canEnroll = exam.canEnroll === true;
                 const resultReady = exam.resultsReleased && exam.status === 'submitted';
                 const statusTone = exam.status === 'submitted'
                   ? 'is-submitted'
                   : exam.status === 'in_progress'
                     ? 'is-in-progress'
-                    : exam.status === 'available'
+                    : exam.status === 'available' || canEnroll
                       ? 'is-available'
                       : 'is-upcoming';
                 return (
@@ -1194,11 +1212,14 @@ function StudentPortal() {
                       <div className="exam-card-details">
                         <p className="exam-card-date"><ClockCircleOutlined aria-hidden="true" />{formatDate(exam.startsAt)} – {formatDate(exam.endsAt)}</p>
                         {exam.score !== null && exam.score !== undefined && <p className="exam-card-score">Score: {exam.score} / {exam.totalMarks}</p>}
+                        {canEnroll && <p className="exam-card-result">Enroll by: {formatDate(exam.enrollmentEndsAt)}</p>}
+                        {exam.enrolled && exam.status === 'upcoming' && <p className="exam-card-result">You are enrolled · Exam opens {formatDate(exam.startsAt)}</p>}
                         {exam.resultsReleased
                           ? <p className="exam-card-result is-released">Results published for your class</p>
                           : <p className="exam-card-result">Result: {exam.resultReleaseAt ? `Coming soon · ${formatDate(exam.resultReleaseAt)}` : 'Coming soon'}</p>}
                       </div>
                       <div className="exam-card-actions">
+                        {canEnroll && <Button type="primary" loading={busy} onClick={() => enrollExam(exam)} className="scholarship-exam-action">Enroll in exam</Button>}
                         {available && <Button type="primary" icon={<ArrowRightOutlined />} iconPlacement="end" onClick={() => openExam(exam)} className="scholarship-exam-action">{exam.status === 'in_progress' ? 'Resume test' : 'View instructions & start'}</Button>}
                         {exam.status === 'submitted' && <Button type="primary" disabled={!resultReady} onClick={() => showResult(exam)} className="scholarship-exam-action">{resultReady ? 'View full result' : 'Results coming soon'}</Button>}
                       </div>

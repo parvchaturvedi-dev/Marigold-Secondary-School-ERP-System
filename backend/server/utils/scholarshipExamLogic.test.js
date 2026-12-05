@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   completedSectionElapsedSeconds,
+  isScholarshipEnrollmentOpen,
   isScholarshipResultReleased,
   scoreScholarshipAttempt,
   sectionsForClass,
+  shouldShowScholarshipExam,
   toStudentPaper,
 } from './scholarshipExamLogic.js';
 
@@ -75,4 +77,31 @@ test('class results require an admin release and respect the scheduled release t
   assert.equal(isScholarshipResultReleased({ resultsReleased: false, resultReleaseAt: releaseAt }, releaseAt.getTime()), false);
   assert.equal(isScholarshipResultReleased({ resultsReleased: true, resultReleaseAt: releaseAt }, releaseAt.getTime() - 1), false);
   assert.equal(isScholarshipResultReleased({ resultsReleased: true, resultReleaseAt: releaseAt }, releaseAt.getTime()), true);
+});
+
+test('enrollment stays open through exam close when no enrollment deadline is set', () => {
+  const schedule = {
+    startsAt: new Date('2026-12-01T10:00:00.000Z'),
+    endsAt: new Date('2026-12-01T12:00:00.000Z'),
+    enrollmentEndsAt: null,
+  };
+
+  assert.equal(isScholarshipEnrollmentOpen(schedule, new Date('2026-12-01T11:59:59.000Z').getTime()), true);
+  assert.equal(isScholarshipEnrollmentOpen(schedule, new Date('2026-12-01T12:00:01.000Z').getTime()), false);
+});
+
+test('enrollment deadline closes registration but enrolled or attempted students retain exam visibility', () => {
+  const schedule = {
+    startsAt: new Date('2026-12-01T10:00:00.000Z'),
+    endsAt: new Date('2026-12-01T12:00:00.000Z'),
+    enrollmentEndsAt: new Date('2026-12-01T11:00:00.000Z'),
+  };
+  const afterEnrollment = new Date('2026-12-01T11:30:00.000Z').getTime();
+
+  assert.equal(isScholarshipEnrollmentOpen(schedule, afterEnrollment), false);
+  assert.equal(shouldShowScholarshipExam(schedule, false, false, afterEnrollment), false);
+  assert.equal(shouldShowScholarshipExam(schedule, true, false, afterEnrollment), true);
+  assert.equal(shouldShowScholarshipExam(schedule, false, true, afterEnrollment), true);
+  assert.equal(shouldShowScholarshipExam(schedule, true, false, new Date('2026-12-01T12:00:01.000Z').getTime()), false);
+  assert.equal(shouldShowScholarshipExam(schedule, false, true, new Date('2026-12-01T12:00:01.000Z').getTime()), true);
 });

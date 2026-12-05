@@ -25,6 +25,7 @@ const modelFiles = [
   'StaffFaceTemplate',
   'ScholarshipExam',
   'ScholarshipExamAttempt',
+  'ScholarshipExamEnrollment',
   'ScholarshipExamClass',
   'ScholarshipStudent',
   'FraudAlert',
