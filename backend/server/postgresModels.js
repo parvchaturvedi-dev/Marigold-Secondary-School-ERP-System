@@ -264,7 +264,7 @@ class Query {
       if (this.action === 'findOne') documents = documents.slice(0, 1);
       if (this.rowSkip) documents = documents.slice(this.rowSkip);
       if (this.rowLimit != null) documents = documents.slice(0, this.rowLimit);
-      documents = documents.map((document) => applyProjection(document, this.projection));
+      documents = documents.map((document) => applyProjection(document, this.projection, model));
       return this.action === 'findOne'
         ? (documents[0] ? returnDocument(model, documents[0], this.isLean) : null)
         : documents.map((document) => returnDocument(model, document, this.isLean));
@@ -285,25 +285,36 @@ class Query {
   }
 }
 
-const applyProjection = (document, projection) => {
-  if (!projection) return document;
+export const applyProjection = (document, projection, model) => {
   const entries = typeof projection === 'string'
-    ? projection.trim().split(/\s+/).filter(Boolean).map((field) => [field.replace(/^-/, ''), field.startsWith('-') ? 0 : 1])
-    : Object.entries(projection);
-  const inclusion = entries.filter(([, include]) => Boolean(include));
-  if (inclusion.length) {
+    ? projection.trim().split(/\s+/).filter(Boolean).map((field) => ({
+        path: field.replace(/^[-+]/, ''),
+        include: field.startsWith('-') ? 0 : 1,
+        override: field.startsWith('+'),
+      }))
+    : Object.entries(projection || {}).map(([path, include]) => ({ path, include, override: false }));
+  const inclusion = entries.filter(({ include }) => Boolean(include));
+  const hasExplicitInclusion = inclusion.some(({ override }) => !override);
+  if (hasExplicitInclusion) {
     const result = {};
-    for (const [path] of inclusion) {
+    for (const { path } of inclusion) {
       const value = getPath(document, path);
       if (value !== undefined) setPath(result, path, value);
     }
-    if (document._id !== undefined && !entries.some(([path, include]) => path === '_id' && !include)) {
+    if (document._id !== undefined && !entries.some(({ path, include }) => path === '_id' && !include)) {
       result._id = document._id;
     }
     return result;
   }
   const result = clone(document);
-  for (const [path, include] of entries) if (!include) unsetPath(result, path);
+  const explicitlyIncluded = new Set(inclusion.map(({ path }) => path));
+  const defaultExcluded = Object.entries(model.schema.paths)
+    .filter(([, schemaType]) => schemaType.options?.select === false)
+    .map(([path]) => path);
+  for (const path of defaultExcluded) {
+    if (!explicitlyIncluded.has(path)) unsetPath(result, path);
+  }
+  for (const { path, include } of entries) if (!include) unsetPath(result, path);
   return result;
 };
 
