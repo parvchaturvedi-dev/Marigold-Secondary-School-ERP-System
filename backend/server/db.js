@@ -15,6 +15,8 @@ const createModelIndexes = async (activePool) => {
     const model = mongoose.model(name);
     const tableName = model.collection.collectionName;
     for (const [keys, options] of model.schema.indexes()) {
+      // Nested model paths are stored inside their root JSONB column, not as SQL columns.
+      if (Object.keys(keys).some((path) => path.includes('.'))) continue;
       const indexName =
         options.name ||
         `${tableName}_${Object.keys(keys).map(columnNameForPath).join('_')}_idx`;
