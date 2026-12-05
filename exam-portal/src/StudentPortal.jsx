@@ -1,12 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Form, Input, Modal, Progress, Radio, Select, Spin, Tag } from 'antd';
-import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, ClockCircleOutlined, LogoutOutlined, PlusOutlined, TrophyOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, ClockCircleOutlined, FileTextOutlined, LockOutlined, LogoutOutlined, PlusOutlined, SafetyCertificateOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { apiRequest } from './api.js';
+import Logo from '../../frontend/src/assets/logo.png';
 
 const formatDate = (value) => (value ? dayjs(value).format('DD MMM YYYY, h:mm A') : 'Not scheduled');
 const remainingLabel = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 const initialForm = { name: '', className: '', email: '', mobile: '', guardianName: '', password: '' };
+
+function AuthField({ icon: Icon, children, ...inputProps }) {
+  return (
+    <div className="flex items-center rounded-xl border border-white/80 bg-white/60 px-4 py-2.5 transition-all focus-within:border-indigo-400 focus-within:bg-white/90 focus-within:ring-4 focus-within:ring-indigo-100">
+      {Icon && <Icon className="mr-3 shrink-0 text-lg text-slate-400" />}
+      {cloneElement(children, inputProps)}
+    </div>
+  );
+}
 
 function StudentPortal() {
   const [session, setSession] = useState(null);
@@ -26,6 +36,7 @@ function StudentPortal() {
   const [result, setResult] = useState(null);
   const [resultExam, setResultExam] = useState(null);
   const [loginResult, setLoginResult] = useState(null);
+  const [familyLogin, setFamilyLogin] = useState(false);
   const submitInFlight = useRef(false);
   const finishInFlight = useRef(false);
 
@@ -324,45 +335,163 @@ function StudentPortal() {
 
   if (!session?.student || page === 'login' || page === 'signup') {
     const signup = page === 'signup';
+    const coreModules = [
+      {
+        icon: BookOutlined,
+        tint: 'text-indigo-600 bg-indigo-50 border-indigo-200',
+        title: 'Student Portal',
+        body: 'Track your daily progress, access report cards, and manage live assignments instantly.',
+      },
+      {
+        icon: TrophyOutlined,
+        tint: 'text-violet-600 bg-violet-50 border-violet-200',
+        title: 'Teacher Suite',
+        body: 'Simplify grading, capture instant attendance, and manage student analytics seamlessly.',
+      },
+      {
+        icon: FileTextOutlined,
+        tint: 'text-sky-600 bg-sky-50 border-sky-200',
+        title: 'Clerk Office',
+        body: 'Manage structured fees, process accounts, admissions, and fast documentation.',
+      },
+      {
+        icon: SafetyCertificateOutlined,
+        tint: 'text-fuchsia-600 bg-fuchsia-50 border-fuchsia-200',
+        title: 'Admin Control',
+        body: 'Total campus operational control, configuration setups, and overall high-level security.',
+      },
+    ];
+
     return (
-      <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#101c3a] px-4 py-8">
-        <div className="absolute -left-20 -top-24 h-80 w-80 rounded-full bg-blue-500/20 blur-3xl" />
-        <div className="absolute -bottom-28 -right-20 h-96 w-96 rounded-full bg-cyan-400/10 blur-3xl" />
-        <div className="relative grid w-full max-w-5xl overflow-hidden rounded-[28px] bg-white shadow-2xl md:grid-cols-[.9fr_1.1fr]">
-          <section className="hidden flex-col justify-between bg-gradient-to-br from-[#1b2b54] to-[#4768e8] p-10 text-white md:flex">
-            <div className="text-sm font-extrabold tracking-wider">MARIGOLD PUBLIC SCHOOL</div>
-            <div><TrophyOutlined className="mb-4 text-3xl text-amber-300" /><h1 className="text-4xl font-semibold leading-tight">Your scholarship exam starts here.</h1><p className="mt-4 text-sm leading-7 text-blue-100/80">Register once, keep your enrollment number safe, and access your class test from any device.</p></div>
-            <p className="m-0 text-xs text-blue-100/60">MGPS · Scholarship Examination Portal</p>
-          </section>
-          <section className="p-6 sm:p-10">
-            <p className="text-xs font-black uppercase tracking-widest text-indigo-600">{signup ? 'New student registration' : 'Student access'}</p>
-            <h2 className="mt-2 text-3xl font-semibold text-slate-900">{signup ? 'Create your exam account' : 'Welcome back'}</h2>
-            <p className="mt-2 text-sm text-slate-500">{signup ? 'Register your details; your unique enrollment number will appear after signup.' : 'Sign in with email, mobile number, or enrollment number.'}</p>
-            {error && <Alert className="mt-5" type="error" showIcon message={error} />}
+      <main className="relative flex min-h-screen w-full flex-col overflow-hidden bg-[#fdfdfd] font-sans text-slate-900 lg:flex-row">
+        <section className="relative hidden min-h-screen w-full flex-col justify-between overflow-hidden p-12 lg:flex lg:w-[48%]">
+          <div className="relative z-10 flex animate-fadeIn items-center gap-2">
+            <div className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+            <span className="font-mono text-xs font-bold uppercase tracking-widest text-slate-500">Marigold Digital Ecosystem</span>
+          </div>
+          <div className="relative z-10 my-auto max-w-xl space-y-8 py-10">
+            <div className="animate-fadeInUp space-y-3">
+              <div className="inline-flex items-center justify-center rounded-xl border border-white/80 bg-white/60 px-4 py-1.5 text-xs font-bold uppercase tracking-wide text-indigo-600 shadow-sm backdrop-blur-md">
+                🚀 Welcome to the Future
+              </div>
+              <h1 className="text-4xl font-black leading-tight tracking-tight text-slate-900 lg:text-5xl">
+                MGHUB <br />
+                <span className="bg-gradient-to-r from-[#17191b] via-blue-700 to-blue-500 bg-clip-text text-3xl font-extrabold text-transparent lg:text-4xl">
+                  Smart Way Of Education
+                </span>
+              </h1>
+              <p className="max-w-md text-sm font-medium leading-relaxed text-slate-500">
+                An all-in-one unified intelligence hub to track progress, streamline operations, and boost collaborative academic growth.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-4 pt-4">
+              {coreModules.map(({ icon: ModuleIcon, tint, title, body }) => (
+                <div key={title} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_8px_30px_rgba(15,23,42,0.07)] transition-transform hover:-translate-y-1">
+                  <div className={`mb-2 flex h-9 w-9 items-center justify-center rounded-xl border ${tint}`}>
+                    <ModuleIcon className="text-lg" />
+                  </div>
+                  <h2 className="text-sm font-bold text-slate-800">{title}</h2>
+                  <p className="mt-1 text-xs leading-normal text-slate-500">{body}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+          <p className="relative z-10 text-[11px] font-mono font-medium uppercase tracking-wider text-slate-400">
+            © {new Date().getFullYear()} Marigold School Behror. Powered by MGHUB.
+          </p>
+        </section>
+
+        <section className="relative z-10 flex w-full items-center justify-center px-4 py-6 sm:px-8 sm:py-10 lg:w-[52%] lg:p-12">
+          <div className="w-full max-w-[440px] rounded-[2rem] border border-slate-200 bg-white p-6 shadow-[0_8px_30px_rgba(15,23,42,0.07),0_1.5px_4px_rgba(15,23,42,0.04)] sm:p-10">
+            <div className="mb-7 flex flex-col items-center space-y-4 text-center lg:items-start lg:text-left">
+                <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl border border-slate-200 bg-white p-2 shadow-md">
+                <img src={Logo} alt="Marigold School Logo" className="h-full w-full object-contain" />
+              </div>
+              <div>
+                <h2 className="max-w-[300px] text-2xl font-black leading-tight tracking-tight text-slate-900 sm:text-3xl">Marigold School, Behror</h2>
+                <p className="mt-1 text-sm font-semibold tracking-wide text-slate-500">
+                  {signup ? 'Scholarship Exam Portal · Student Registration' : 'Scholarship Exam Portal · Sign In Below'}
+                </p>
+              </div>
+            </div>
+            <p className="text-xs font-bold uppercase tracking-wide text-slate-700">{signup ? 'New Student Registration' : 'Student Access'}</p>
+            <h3 className="mt-1 text-xl font-black tracking-tight text-slate-900">{signup ? 'Create your exam account' : 'Sign in to continue'}</h3>
+            <p className="mt-1 text-sm font-medium leading-relaxed text-slate-500">
+              {signup ? 'Enter your details to create a student account. Your enrollment number will appear after signup.' : 'Use your email, mobile number, or enrollment number.'}
+            </p>
+            {error && (
+              <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-xs font-semibold text-rose-800 shadow-sm">
+                <SafetyCertificateOutlined className="mt-0.5 shrink-0 text-rose-600" />
+                <span>{error}</span>
+              </div>
+            )}
             {signup ? (
-              <Form layout="vertical" className="mt-5" initialValues={initialForm} onFinish={onSignup}>
-                <Form.Item label="Student full name" name="name" rules={[{ required: true, min: 2 }]}><Input size="large" maxLength={120} /></Form.Item>
-                <Form.Item label="Class" name="className" rules={[{ required: true }]}><Select size="large" options={classes} placeholder="Choose class" /></Form.Item>
-                <div className="grid gap-3 sm:grid-cols-2"><Form.Item label="Parent / guardian name" name="guardianName"><Input size="large" maxLength={120} /></Form.Item><Form.Item label="Mobile number" name="mobile" rules={[{ required: true }]}><Input size="large" maxLength={20} /></Form.Item></div>
-                <Form.Item label="Parent / guardian email" name="email" rules={[{ required: true, type: 'email' }]}><Input size="large" type="email" autoComplete="email" /></Form.Item>
-                <Form.Item label="Create password" name="password" rules={[{ required: true, min: 8 }]}><Input.Password size="large" autoComplete="new-password" /></Form.Item>
-                <Button type="primary" htmlType="submit" size="large" block loading={busy} disabled={!classes.length}>Create student account</Button>
-                {!classes.length && <p className="mt-3 text-xs text-amber-700">Registrations are not open yet. Please check with your school.</p>}
+              <Form layout="vertical" className="mt-5" initialValues={initialForm} onFinish={onSignup} requiredMark={false}>
+                <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Student Full Name</span>} name="name" rules={[{ required: true, min: 2, message: 'Enter the student’s full name.' }]}>
+                  <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={120} autoComplete="name" placeholder="Enter full name" className="!px-0 !font-semibold" /></AuthField>
+                </Form.Item>
+                <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Class</span>} name="className" rules={[{ required: true, message: 'Choose the student’s class.' }]}>
+                  <Select size="large" options={classes} placeholder="Choose class" />
+                </Form.Item>
+                <div className="grid gap-x-3 sm:grid-cols-2">
+                  <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Parent / Guardian Name</span>} name="guardianName">
+                    <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={120} autoComplete="name" placeholder="Guardian name" className="!px-0 !font-semibold" /></AuthField>
+                  </Form.Item>
+                  <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Mobile Number</span>} name="mobile" rules={[{ required: true, message: 'Enter a mobile number.' }]}>
+                    <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={20} autoComplete="tel" placeholder="Mobile number" className="!px-0 !font-semibold" /></AuthField>
+                  </Form.Item>
+                </div>
+                <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Parent / Guardian Email</span>} name="email" rules={[{ required: true, type: 'email', message: 'Enter a valid email address.' }]}>
+                  <AuthField icon={UserOutlined}><Input variant="borderless" size="large" type="email" autoComplete="email" placeholder="Email address" className="!px-0 !font-semibold" /></AuthField>
+                </Form.Item>
+                <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Create Password</span>} name="password" rules={[{ required: true, min: 8, message: 'Password must be at least 8 characters.' }]}>
+                  <AuthField icon={LockOutlined}><Input.Password variant="borderless" size="large" autoComplete="new-password" placeholder="Minimum 8 characters" className="!px-0 !font-semibold" /></AuthField>
+                </Form.Item>
+                <Button type="primary" htmlType="submit" size="large" block loading={busy} disabled={!classes.length} className="!mt-1 !h-14 !border-0 !bg-[#17191b] !font-bold !uppercase !tracking-wider shadow-lg hover:!bg-[#25282b]">
+                  Create Student Account
+                </Button>
+                {!classes.length && <p className="mt-3 text-xs font-semibold text-amber-700">Registrations are not open yet. Please check with your school.</p>}
               </Form>
             ) : (
-              <Form layout="vertical" className="mt-5" onFinish={onLogin}>
-                <Form.Item label="Email, mobile, or enrollment number" name="identifier" rules={[{ required: true }]}><Input size="large" autoComplete="username" placeholder="Email / mobile / MGPS-SCH-…" /></Form.Item>
-                <Form.Item label="Password" name="password" rules={[{ required: true }]}><Input.Password size="large" autoComplete="current-password" /></Form.Item>
-                <Form.Item label="Enrollment number (for family login)" name="enrollmentNumber"><Input size="large" placeholder="Optional when using shared family email / mobile" /></Form.Item>
-                <Button type="primary" htmlType="submit" size="large" block loading={busy}>Sign in to exam portal</Button>
+              <Form layout="vertical" className="mt-6" onFinish={onLogin} requiredMark={false}>
+                <Form.Item
+                  label={<span className="text-xs font-bold tracking-wide text-slate-700">Email, Mobile, or Enrollment Number</span>}
+                  name="identifier"
+                  rules={[{ required: true, message: 'Enter your email, mobile, or enrollment number.' }]}
+                >
+                  <AuthField icon={UserOutlined}><Input variant="borderless" size="large" autoComplete="username" placeholder="Email / mobile / MGPS-SCH-…" className="!px-0 !font-semibold" /></AuthField>
+                </Form.Item>
+                <Form.Item
+                  label={<span className="text-xs font-bold tracking-wide text-slate-700">Private Password</span>}
+                  name="password"
+                  rules={[{ required: true, message: 'Enter your password.' }]}
+                >
+                  <AuthField icon={LockOutlined}><Input.Password variant="borderless" size="large" autoComplete="current-password" placeholder="Your password" className="!px-0 !font-semibold" /></AuthField>
+                </Form.Item>
+                <button type="button" onClick={() => setFamilyLogin((current) => !current)} className="mb-4 text-left text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+                  {familyLogin ? 'Hide family enrollment number' : 'Signing in with shared family email or mobile?'}
+                </button>
+                {familyLogin && (
+                  <Form.Item
+                    label={<span className="text-xs font-bold tracking-wide text-slate-700">Enrollment Number (For Family Login)</span>}
+                    name="enrollmentNumber"
+                  >
+                    <AuthField icon={UserOutlined}><Input variant="borderless" size="large" placeholder="Enter the student’s enrollment number" className="!px-0 !font-semibold" /></AuthField>
+                  </Form.Item>
+                )}
+                <Button type="primary" htmlType="submit" size="large" block loading={busy} className="!mt-1 !h-14 !border-0 !bg-[#17191b] !font-bold !uppercase !tracking-wider shadow-lg hover:!bg-[#25282b]">
+                  Sign In to Exam Portal <ArrowRightOutlined className="ml-2" />
+                </Button>
               </Form>
             )}
-            <button type="button" onClick={() => { setError(''); setPage(signup ? 'login' : 'signup'); }} className="mt-5 w-full text-center text-sm font-semibold text-indigo-600">
+            <button type="button" onClick={() => { setError(''); setPage(signup ? 'login' : 'signup'); }} className="mt-5 w-full text-center text-sm font-semibold text-indigo-600 hover:text-indigo-800">
               {signup ? 'Already registered? Sign in' : 'New here? Create a student account'}
             </button>
-            <p className="mt-4 text-center text-xs text-slate-400">For account help, contact your school. Password recovery is not available in this portal.</p>
-          </section>
-        </div>
+            <p className="mt-5 text-center text-xs font-medium leading-relaxed text-slate-400">
+              {signup ? 'Your account uses secure school-approved student access.' : 'For account help, contact your school. Password recovery is not available in this portal.'}
+            </p>
+          </div>
+        </section>
       </main>
     );
   }
