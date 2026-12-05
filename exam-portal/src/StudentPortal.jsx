@@ -1,5 +1,5 @@
 import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Form, Input, Modal, Progress, Select, Space, Spin, Tag } from 'antd';
+import { Alert, Button, Card, Form, Input, Modal, Progress, Select, Space, Spin } from 'antd';
 import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, CheckOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, DeleteOutlined, FileTextOutlined, FlagOutlined, HomeOutlined, InfoCircleOutlined, LockOutlined, LogoutOutlined, MailOutlined, MenuOutlined, MoonOutlined, PhoneOutlined, PlusOutlined, SafetyCertificateOutlined, SettingOutlined, SunOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { apiRequest, clearStudentAccessToken, setStudentAccessToken } from './api.js';
@@ -1160,14 +1160,42 @@ function StudentPortal() {
               <p className="mb-0 mt-2 text-xs text-blue-100/70">Keep your enrollment number safe. Use it with your password to sign in again.</p>
             </section>
             <div className="mb-4 flex items-end justify-between gap-3"><div><h2 className="m-0 text-xl font-bold">Your exams</h2><p className="m-0 mt-1 text-sm text-slate-500">Only exams assigned to {student.className} appear here.</p></div><Button icon={<BookOutlined />} onClick={loadExams}>Refresh</Button></div>
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="exam-list-grid grid max-w-3xl gap-4">
               {exams.map((exam) => {
                 const available = exam.status === 'available' || exam.status === 'in_progress';
                 const resultReady = exam.resultsReleased && exam.status === 'submitted';
-                return <Card key={exam.id} className="rounded-2xl shadow-sm" title={<div><p className="m-0 font-bold">{exam.title}</p><p className="m-0 mt-1 text-xs font-normal text-slate-500">{exam.academicSession}</p></div>} extra={<Tag color={exam.status === 'submitted' ? 'green' : available ? 'blue' : 'default'}>{exam.status.replace('_', ' ')}</Tag>}>
-                  <div className="space-y-2 text-sm text-slate-600"><p className="m-0"><ClockCircleOutlined className="mr-2" />{formatDate(exam.startsAt)} – {formatDate(exam.endsAt)}</p>{exam.score !== null && <p className="m-0 font-semibold">Score: {exam.score} / {exam.totalMarks}</p>}{exam.resultsReleased ? <p className="m-0 text-xs text-emerald-700">Results published for your class</p> : <p className="m-0 text-xs text-slate-500">Result: {exam.resultReleaseAt ? `Coming soon · ${formatDate(exam.resultReleaseAt)}` : 'Coming soon'}</p>}</div>
-                  <div className="mt-5 flex flex-wrap gap-2">{available && <Button type="primary" onClick={() => openExam(exam)}>{exam.status === 'in_progress' ? 'Resume test' : 'View instructions & start'}</Button>}{exam.status === 'submitted' && <Button disabled={!resultReady} onClick={() => showResult(exam)}>{resultReady ? 'Full result' : 'Results coming soon'}</Button>}</div>
-                </Card>;
+                const statusTone = exam.status === 'submitted'
+                  ? 'is-submitted'
+                  : exam.status === 'in_progress'
+                    ? 'is-in-progress'
+                    : exam.status === 'available'
+                      ? 'is-available'
+                      : 'is-upcoming';
+                return (
+                  <article key={exam.id} className="scholarship-exam-card">
+                    <header className="exam-card-header">
+                      <div className="min-w-0">
+                        <h3 className="exam-card-title">{exam.title}</h3>
+                        <p className="exam-card-session">{exam.academicSession}</p>
+                      </div>
+                      <span className={`exam-status-pill ${statusTone}`}>{exam.status.replace('_', ' ')}</span>
+                    </header>
+                    <div className="exam-card-divider" />
+                    <div className="exam-card-body">
+                      <div className="exam-card-details">
+                        <p className="exam-card-date"><ClockCircleOutlined aria-hidden="true" />{formatDate(exam.startsAt)} – {formatDate(exam.endsAt)}</p>
+                        {exam.score !== null && exam.score !== undefined && <p className="exam-card-score">Score: {exam.score} / {exam.totalMarks}</p>}
+                        {exam.resultsReleased
+                          ? <p className="exam-card-result is-released">Results published for your class</p>
+                          : <p className="exam-card-result">Result: {exam.resultReleaseAt ? `Coming soon · ${formatDate(exam.resultReleaseAt)}` : 'Coming soon'}</p>}
+                      </div>
+                      <div className="exam-card-actions">
+                        {available && <Button type="primary" icon={<ArrowRightOutlined />} iconPlacement="end" onClick={() => openExam(exam)} className="scholarship-exam-action">{exam.status === 'in_progress' ? 'Resume test' : 'View instructions & start'}</Button>}
+                        {exam.status === 'submitted' && <Button type="primary" disabled={!resultReady} onClick={() => showResult(exam)} className="scholarship-exam-action">{resultReady ? 'View full result' : 'Results coming soon'}</Button>}
+                      </div>
+                    </div>
+                  </article>
+                );
               })}
               {!exams.length && <Card className="rounded-2xl text-center md:col-span-2"><TrophyOutlined className="text-3xl text-indigo-500" /><p className="mb-0 mt-3 font-semibold">No exams are scheduled for your class yet.</p><p className="mb-0 mt-1 text-sm text-slate-500">Your school will publish exams and instructions here.</p></Card>}
             </div>
