@@ -20,6 +20,7 @@ export const createCorsOriginPolicy = (env = process.env) => {
     'https://mghub.marigoldschoolbehror.com',
     'https://www.marigoldschoolbehror.com',
     'https://marigoldschoolbehror.com',
+    'https://scholarship.marigoldschoolbehror.com',
     'http://localhost:5173',
     'https://marigold-secondary-school-erp-system-frontend-dhuizf172.vercel.app',
     ...parseOriginList(env.CORS_ORIGINS),

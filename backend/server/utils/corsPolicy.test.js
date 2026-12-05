@@ -19,6 +19,7 @@ test('production allows only exact configured origins and blocks localhost exemp
 
   assert.equal(isAllowedOrigin('https://trusted.example.com'), true);
   assert.equal(isAllowedOrigin('https://also-trusted.example.com'), true);
+  assert.equal(isAllowedOrigin('https://scholarship.marigoldschoolbehror.com'), true);
   assert.equal(isAllowedOrigin('https://marigold-secondary-school-erp-system-frontend-dhuizf172.vercel.app'), true);
   assert.equal(isAllowedOrigin('https://marigold-secondary-school-erp-system-frontend-preview.vercel.app'), false);
   assert.equal(isAllowedOrigin('http://localhost:5173'), false);
