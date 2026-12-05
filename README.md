@@ -457,7 +457,7 @@ npm install
 npx expo start              # open in Expo Go / dev client
 ```
 
-### Scholarship Exam portal
+### MGPS Exam Portal
 
 Admins open **Admin ERP → Examination Desk → Scholarship Exam** to create classes,
 class-specific papers, schedules, instructions, and class-wise result releases.

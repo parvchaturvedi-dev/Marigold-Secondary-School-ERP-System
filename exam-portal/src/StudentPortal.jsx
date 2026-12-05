@@ -702,7 +702,7 @@ function StudentPortal() {
               <div>
                 <h2 className="max-w-[300px] text-2xl font-black leading-tight tracking-tight text-slate-900 sm:text-3xl">Marigold School, Behror</h2>
                 <p className="mt-1 text-sm font-semibold tracking-wide text-slate-500">
-                  {signup ? 'Scholarship Exam Portal · Student Registration' : 'Scholarship Exam Portal · Sign In Below'}
+                  {signup ? 'MGPS Exam Portal · Student Registration' : 'MGPS Exam Portal · Sign In Below'}
                 </p>
               </div>
             </div>
@@ -842,7 +842,7 @@ function StudentPortal() {
             <div className="flex min-w-0 items-center gap-3">
               <img src={Logo} alt="Marigold School" className="h-11 w-11 shrink-0 rounded-xl bg-white p-1 object-contain shadow-sm" />
               <div className="min-w-0">
-                <p className="m-0 text-[10px] font-black uppercase tracking-[0.18em] text-indigo-600">MGPS · Scholarship Examination</p>
+                <p className="m-0 text-[10px] font-black uppercase tracking-[0.18em] text-indigo-600">MGPS Exam Portal</p>
                 <h1 className="m-0 truncate text-sm font-extrabold text-slate-900 sm:text-base">{examAttempt.exam.title}</h1>
               </div>
             </div>
@@ -1082,7 +1082,7 @@ function StudentPortal() {
         <img src={Logo} alt="Marigold School" className="h-12 w-12 shrink-0 object-contain" />
         <div className="min-w-0 flex-1">
           <p className="m-0 truncate text-sm font-black text-slate-900">Marigold School</p>
-          <p className="m-0 mt-0.5 truncate text-[11px] font-semibold text-slate-500">Scholarship Exam Portal</p>
+          <p className="m-0 mt-0.5 truncate text-[11px] font-semibold text-slate-500">MGPS Exam Portal</p>
         </div>
         {mobile && <button type="button" onClick={() => setSidebarOpen(false)} aria-label="Close menu" className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"><CloseOutlined /></button>}
       </div>
@@ -1115,7 +1115,7 @@ function StudentPortal() {
       </div>
     </>
   );
-  const currentPageTitle = page === 'profile' ? 'Your profile' : page === 'settings' ? 'Settings' : 'Scholarship exams';
+  const currentPageTitle = page === 'profile' ? 'Your profile' : page === 'settings' ? 'Settings' : 'MGPS Exam Portal';
   const currentPageDescription = page === 'profile'
     ? 'Your student details and family contact information.'
     : page === 'settings'
@@ -1138,7 +1138,7 @@ function StudentPortal() {
             <Button className="!grid !h-10 !w-10 !shrink-0 !place-items-center lg:!hidden" aria-label="Open navigation" icon={<MenuOutlined />} onClick={() => setSidebarOpen(true)} />
             <img src={Logo} alt="Marigold School" className="h-9 w-9 shrink-0 object-contain lg:hidden" />
             <div className="min-w-0">
-              <p className="m-0 hidden truncate text-xs font-bold uppercase tracking-wider text-indigo-600 sm:block">MGPS Scholarship Exam</p>
+              <p className="m-0 hidden truncate text-xs font-bold uppercase tracking-wider text-indigo-600 sm:block">MGPS Exam Portal</p>
               <h1 className="m-0 truncate text-base font-bold text-slate-900">
                 <span className="sm:hidden">{page === 'home' ? 'My exams' : currentPageTitle}</span>
                 <span className="hidden sm:inline">{currentPageTitle}</span>
@@ -1157,7 +1157,7 @@ function StudentPortal() {
           {profileSaved && <Alert className="mb-5" type="success" showIcon message="Your profile has been updated." closable onClose={() => setProfileSaved(false)} />}
           {page === 'home' && <>
             <section className="mb-6 rounded-2xl bg-gradient-to-r from-[#1b2b54] to-[#4768e8] p-6 text-white shadow-lg sm:p-8">
-              <p className="m-0 text-xs font-bold uppercase tracking-widest text-blue-100/70">Your scholarship exam workspace</p>
+              <p className="m-0 text-xs font-bold uppercase tracking-widest text-blue-100/70">Your MGPS exam workspace</p>
               <h2 className="mb-1 mt-2 text-2xl font-semibold">Welcome, {student.name.split(' ')[0]}</h2>
               <p className="m-0 text-sm text-blue-100/80">{student.className} <span className="px-2">·</span> Enrollment number <strong className="text-white">{student.enrollmentNumber}</strong></p>
               <p className="mb-0 mt-2 text-xs text-blue-100/70">Keep your enrollment number safe. Use it with your password to sign in again.</p>

@@ -87,7 +87,7 @@ export default function LoginPage({ onLogin, error, loading }) {
                 Sign in to Exam Office
               </Button>
               <a href="/student" className="mt-5 block text-center text-sm font-semibold text-[#4768e8] hover:text-[#314fc0]">
-                Student scholarship exam portal →
+                Student MGPS Exam Portal →
               </a>
             </Form>
             <p className="mt-7 text-center text-xs leading-5 text-slate-400">
