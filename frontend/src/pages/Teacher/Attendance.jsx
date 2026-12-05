@@ -19,6 +19,7 @@ import {
   useAttendanceOverview,
 } from '../../components/common/attendanceStore';
 import { apiFetch } from '../../components/common/api';
+import StaffAttendanceQrScanner from '../../components/common/StaffAttendanceQrScanner';
 
 const ATTENDANCE_TIMEZONE = 'Asia/Kolkata';
 const formatDateKey = (date) => {
@@ -261,6 +262,9 @@ const Attendance = ({ session }) => {
           <p className="mt-2 text-xs font-bold text-rose-700">
             Student attendance is restricted to designated class teachers.
           </p>
+          <div className="mt-4 flex justify-center">
+            <StaffAttendanceQrScanner />
+          </div>
         </div>
       </div>
     );
@@ -304,6 +308,7 @@ const Attendance = ({ session }) => {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <StaffAttendanceQrScanner />
             {clockStatus.error && (
               <button type="button" onClick={reloadClockStatus} className="h-11 rounded-2xl glass-soft px-4 text-xs font-black inline-flex items-center gap-2">
                 <RefreshCw className="h-4 w-4" /> Retry status

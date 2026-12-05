@@ -44,7 +44,6 @@ import {
 } from "./modules/shared/formKit";
 import { useTheme } from "../theme/ThemeContext";
 import MobileStaffAttendanceReport from "./MobileStaffAttendanceReport";
-import StaffAttendanceQrScanner from "./StaffAttendanceQrScanner";
 
 // Weekly-off toggles map day labels to JS getDay() weekday numbers (0 = Sunday).
 const WEEKDAYS = [
@@ -146,7 +145,6 @@ export default function AttendanceScreen({ role, onBack }) {
   const [saving, setSaving] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [overrideToken, setOverrideToken] = useState("");
-  const [attendanceQrScannerOpen, setAttendanceQrScannerOpen] = useState(false);
 
   const isAdmin = role === "admin";
   const isClerk = role === "clerk";
@@ -600,7 +598,6 @@ export default function AttendanceScreen({ role, onBack }) {
             {(isClerk || isTeacher || isEmployee) && activeTab === "my" && (
               <ClockCard
                 role={role}
-                onScanQr={() => setAttendanceQrScannerOpen(true)}
                 locationState={locationState}
                 onCheck={checkLocation}
                 onClock={handleClock}
@@ -645,11 +642,6 @@ export default function AttendanceScreen({ role, onBack }) {
           </>
         )}
       </ScrollView>
-
-      <StaffAttendanceQrScanner
-        visible={attendanceQrScannerOpen}
-        onClose={() => setAttendanceQrScannerOpen(false)}
-      />
 
       {canEditStudents && registerTabActive && roster.length > 0 && (
         <View style={styles.stickyBar}>
@@ -954,7 +946,6 @@ function SessionHolidayConfigurator({ settingsDraft, setSettingsDraft, savedSett
 
 function ClockCard({
   role,
-  onScanQr,
   locationState,
   onCheck,
   onClock,
@@ -975,10 +966,6 @@ function ClockCard({
     <GlassCard style={styles.card}>
       <Text style={styles.cardTitle}>My Attendance</Text>
       <Text style={styles.muted}>{role === "teacher" ? "Teacher" : role === "employee" ? "Employee" : "Clerk"} self-service clock-in and clock-out requires verified GPS.</Text>
-      <TouchableOpacity style={styles.secondaryButton} onPress={onScanQr}>
-        <Ionicons name="qr-code-outline" size={18} color={colors.primary} />
-        <Text style={styles.secondaryButtonText}>Scan office attendance QR</Text>
-      </TouchableOpacity>
 
       {!!banner?.error && <Banner type="error" message={banner.error} />}
       {!!banner?.success && <Banner type="success" message={banner.success} />}

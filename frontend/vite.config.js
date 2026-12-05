@@ -25,6 +25,8 @@ const chunkNameFor = (id) => {
     if (id.includes('/three/') || id.includes('/@react-three/')) return undefined;
     // Load the face-recognition and TensorFlow runtimes only when a scan starts.
     if (id.includes('/@vladmandic/face-api/') || id.includes('/@tensorflow/')) return undefined;
+    // Load QR camera decoding only when staff open the mobile scanner.
+    if (id.includes('/html5-qrcode/')) return undefined;
     return 'vendor';
   }
   return undefined;

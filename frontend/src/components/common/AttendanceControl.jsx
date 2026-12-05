@@ -21,6 +21,7 @@ import {
 import { useMasterData } from './masterData';
 import { apiFetch, authFetch } from './api';
 import StaffAttendanceReport from './StaffAttendanceReport';
+import StaffAttendanceQrScanner from './StaffAttendanceQrScanner';
 import {
   clockAttendance,
   issueAttendanceOverrideToken,
@@ -959,6 +960,7 @@ const MyAttendancePanel = () => {
           </p>
         </div>
       </div>
+      <StaffAttendanceQrScanner />
 
       {banner && (
         <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs font-black text-amber-800">

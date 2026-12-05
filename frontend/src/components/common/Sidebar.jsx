@@ -25,7 +25,6 @@ import {
   BookOpen,
   BarChart3,
   ClipboardCheck,
-  Menu,
   X,
   GitCommit,
   PenTool,
@@ -489,7 +488,7 @@ const Sidebar = ({ currentActive, onPageChange, role = 'admin', session }) => {
             aria-label={isMobileOpen ? 'Close navigation' : 'Open navigation'}
             className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-800 shadow-lg transition-transform active:scale-95"
           >
-            {isMobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            {isMobileOpen ? <X className="h-5 w-5" /> : <img src={Logo} alt="" className="h-6 w-6 object-contain" />}
           </button>
         </div>
       )}
@@ -546,14 +545,19 @@ const Sidebar = ({ currentActive, onPageChange, role = 'admin', session }) => {
           aria-label="Main navigation"
           className={`fixed left-0 top-0 z-50 flex h-screen w-72 flex-col border-r border-slate-200 bg-white p-5 shadow-2xl transition-transform duration-300 ${mobilePanelVisibility}`}
         >
-          <div className="mb-3 flex shrink-0 items-center gap-3 border-b border-slate-200 px-1 pb-4 pt-2">
+          <button
+            type="button"
+            onClick={() => setIsMobileOpen(false)}
+            aria-label="Close navigation"
+            className="mb-3 flex shrink-0 items-center gap-3 border-b border-slate-200 px-1 pb-4 pt-2 text-left"
+          >
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 p-1">
               <img src={Logo} alt="" className="h-full w-full object-contain" />
             </div>
             <span className="whitespace-nowrap text-[19px] font-semibold tracking-tight text-slate-950">
               Marigold
             </span>
-          </div>
+          </button>
           <nav aria-label="Main menu" className="no-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pb-3">
             {navigationItems.map(item => renderNavButton(item, false))}
           </nav>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarCheck, Clock, LocateFixed, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../../components/common/api';
+import StaffAttendanceQrScanner from '../../components/common/StaffAttendanceQrScanner';
 
 const EmployeeAttendance = () => {
   const [status, setStatus] = useState(null);
@@ -81,6 +82,9 @@ const EmployeeAttendance = () => {
         <p className="text-[10px] font-black uppercase tracking-wider text-teal-700">Employee Desk</p>
         <h1 className="mt-1 flex items-center gap-2 text-2xl font-black"><CalendarCheck className="h-6 w-6 text-teal-600" /> My Attendance</h1>
         <p className="mt-2 text-xs font-semibold text-slate-500">Clock in and out from campus. School location verification is required.</p>
+        <div className="mt-4">
+          <StaffAttendanceQrScanner />
+        </div>
       </section>
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-bold text-red-700">{error}</p>}
       {message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-bold text-emerald-700">{message}</p>}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createEyeBlinkTracker } from './eyeBlinkTracker';
 
 const SCAN_DURATION_MS = 10_000;
 const sleep = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
@@ -6,9 +7,9 @@ const sleep = (milliseconds) => new Promise((resolve) => window.setTimeout(resol
 const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
 
 const eyeAspectRatio = (eye) => {
-  if (!Array.isArray(eye) || eye.length < 6) return 1;
+  if (!Array.isArray(eye) || eye.length < 6) return 0;
   const width = distance(eye[0], eye[3]);
-  if (!width) return 1;
+  if (!width) return 0;
   return (distance(eye[1], eye[5]) + distance(eye[2], eye[4])) / (2 * width);
 };
 
@@ -68,7 +69,11 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
       if (cancelledRef.current) return;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        video: {
+          facingMode: { exact: 'environment' },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
       });
       if (cancelledRef.current) {
         stream.getTracks().forEach((track) => track.stop());
@@ -81,8 +86,7 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
       await video.play();
 
       const startAt = performance.now();
-      let blinks = 0;
-      let eyesClosed = false;
+      const blinkTracker = createEyeBlinkTracker();
       let latestDescriptor = null;
       setPhase('scanning');
 
@@ -103,32 +107,25 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
             latestDescriptor = Array.from(result.descriptor);
             const leftEye = eyeAspectRatio(result.landmarks.getLeftEye());
             const rightEye = eyeAspectRatio(result.landmarks.getRightEye());
-            if (leftEye < 0.20 && rightEye < 0.20) {
-              eyesClosed = true;
-            } else if (eyesClosed && leftEye > 0.25 && rightEye > 0.25) {
-              blinks += 1;
-              eyesClosed = false;
-              setBlinkCount(blinks);
-            }
-          } else {
-            eyesClosed = false;
+            const count = blinkTracker.update(leftEye, rightEye, performance.now());
+            setBlinkCount(count);
           }
         }
 
-        await sleep(120);
+        await sleep(80);
       }
 
       stopCamera();
       if (cancelledRef.current) return;
-      if (blinks < 3) {
-        throw new Error(`Only ${blinks} blink${blinks === 1 ? '' : 's'} detected. Please try again and blink at least 3 times.`);
+      if (blinkTracker.count < 3) {
+        throw new Error(`Only ${blinkTracker.count} blink${blinkTracker.count === 1 ? '' : 's'} detected. Keep your eyes open briefly, then blink naturally at least 3 times.`);
       }
       if (!latestDescriptor) {
         throw new Error('A clear face was not detected. Keep your face centered and try again.');
       }
 
       setPhase('submitting');
-      await onCapture({ descriptor: latestDescriptor, blinkCount: blinks });
+      await onCapture({ descriptor: latestDescriptor, blinkCount: blinkTracker.count });
       if (!cancelledRef.current) setPhase('complete');
     } catch (scanError) {
       stopCamera();
@@ -147,7 +144,7 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
           autoPlay
           muted
           playsInline
-          className="h-full w-full object-cover [transform:scaleX(-1)]"
+          className="h-full w-full object-cover"
           aria-label="Live face scan preview"
         />
       </div>
@@ -176,7 +173,7 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
         {phase === 'scanning' ? 'Scanning...' : buttonLabel}
       </button>
       <p className="text-[11px] leading-relaxed text-slate-500">
-        Camera video is processed on this device only and is never uploaded or saved.
+        Rear-camera video is processed on this device only and is never uploaded or saved. Keep your face in frame, look at the camera, then blink naturally.
       </p>
     </div>
   );

@@ -25,6 +25,7 @@ const getCurrentLocation = () => new Promise((resolve, reject) => {
 
 const StaffAttendanceVerification = () => {
   const [token] = useState(() => window.location.hash.slice(1));
+  const [scanAuthorized, setScanAuthorized] = useState(null);
   const [challenge, setChallenge] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isVerifying, setIsVerifying] = useState(false);
@@ -37,7 +38,18 @@ const StaffAttendanceVerification = () => {
   }, []);
 
   useEffect(() => {
+    const authorizedToken = window.sessionStorage.getItem('mgps.staffAttendanceQrToken');
+    setScanAuthorized(Boolean(token && token === authorizedToken));
+  }, [token]);
+
+  useEffect(() => {
     let active = true;
+    if (scanAuthorized === null) return () => { active = false; };
+    if (!scanAuthorized) {
+      setError('Open the mobile web app, go to Attendance, and scan the office QR there.');
+      setIsLoading(false);
+      return () => { active = false; };
+    }
     if (!token) {
       setError('This attendance QR is missing or invalid. Ask the office to issue a new QR.');
       setIsLoading(false);
@@ -49,16 +61,22 @@ const StaffAttendanceVerification = () => {
       body: JSON.stringify({ token }),
     })
       .then((result) => {
-        if (active) setChallenge(result);
+        if (active) {
+          window.sessionStorage.removeItem('mgps.staffAttendanceQrToken');
+          setChallenge(result);
+        }
       })
       .catch((loadError) => {
-        if (active) setError(loadError.message || 'This attendance QR could not be verified.');
+        if (active) {
+          window.sessionStorage.removeItem('mgps.staffAttendanceQrToken');
+          setError(loadError.message || 'This attendance QR could not be verified.');
+        }
       })
       .finally(() => {
         if (active) setIsLoading(false);
       });
     return () => { active = false; };
-  }, [token]);
+  }, [scanAuthorized, token]);
 
   useEffect(() => {
     if (!challenge?.expiresAt) return undefined;
