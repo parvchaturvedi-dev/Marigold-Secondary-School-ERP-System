@@ -1,6 +1,6 @@
 # MGPS Scholarship Exam Portal
 
-Standalone React + Vite student portal for scholarship exam signup, login, exam attempts, and released results. Admin exam management stays in the ERP; this deployment serves students only. The app uses Tailwind CSS 4 utility classes and Ant Design components, and authenticates against the existing MGPS ERP API.
+Standalone React + Vite student portal for scholarship exam signup, login, exam attempts, released results, profile editing, and light/dark appearance settings. Signup uses a fixed India `+91` prefix and accepts 10-digit mobile numbers. Admin exam management stays in the ERP; admins can remove active student accounts from the enrolled list while submitted exam history is retained. This deployment serves students only. The app uses Tailwind CSS 4 utility classes and Ant Design components, and authenticates against the existing MGPS ERP API.
 
 ## Run locally
 

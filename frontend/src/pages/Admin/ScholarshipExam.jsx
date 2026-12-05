@@ -39,6 +39,13 @@ const durationLabel = (seconds = 0) => {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}m ${seconds % 60}s`;
 };
+const formatStudentMobile = (value) => {
+  const raw = String(value || '').trim();
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return `+91 ${digits.slice(2)}`;
+  if (digits.length === 10) return `+91 ${digits}`;
+  return raw || 'Not provided';
+};
 
 function Field({ label, children, className = '' }) {
   return (
@@ -65,6 +72,7 @@ function ScholarshipExam() {
   const [examDraft, setExamDraft] = useState(null);
   const [examStep, setExamStep] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [deletingStudentId, setDeletingStudentId] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -319,6 +327,25 @@ function ScholarshipExam() {
     }
   };
 
+  const removeStudent = async (student) => {
+    if (!window.confirm(
+      `Remove ${student.name} (${student.enrollmentNumber}) from active exam accounts? Submitted exam history will be preserved.`
+    )) return;
+    setDeletingStudentId(student.id);
+    setError('');
+    setNotice('');
+    try {
+      await apiFetch(`${endpoint}/students/${student.id}`, { method: 'DELETE' });
+      setStudents((current) => current.filter((item) => item.id !== student.id));
+      setNotice(`${student.name} was removed from active exam accounts. Submitted exam history is preserved.`);
+      await loadOverview();
+    } catch (deleteError) {
+      setError(deleteError.message);
+    } finally {
+      setDeletingStudentId('');
+    }
+  };
+
   const showAttempt = async (attemptId) => {
     try {
       setDetailResult(await apiFetch(`${endpoint}/attempts/${attemptId}`));
@@ -507,7 +534,51 @@ function ScholarshipExam() {
             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name / enrollment / contact" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
             <select value={studentClassFilter} onChange={(event) => setStudentClassFilter(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All classes</option>{overview.classes.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}</select>
           </div>
-          <div className="overflow-x-auto"><table className="w-full min-w-[700px] text-left text-sm"><thead className="border-b text-xs uppercase text-slate-500"><tr>{['Student', 'Enrollment no.', 'Class', 'Email', 'Mobile', 'Registered'].map((head) => <th key={head} className="px-3 py-3">{head}</th>)}</tr></thead><tbody>{students.map((student) => <tr key={student.id} className="border-b border-slate-100"><td className="px-3 py-3 font-bold">{student.name}</td><td className="px-3 py-3 font-mono text-xs">{student.enrollmentNumber}</td><td className="px-3 py-3">{student.className}</td><td className="px-3 py-3">{student.email}</td><td className="px-3 py-3">{student.mobile}</td><td className="px-3 py-3">{student.createdAt ? new Date(student.createdAt).toLocaleDateString() : '—'}</td></tr>)}</tbody></table></div>
+          <div className="space-y-3 md:hidden">
+            {students.map((student) => (
+              <article key={student.id} className="rounded-xl border border-slate-200 p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="m-0 truncate font-bold">{student.name}</h3>
+                    <p className="m-0 mt-1 font-mono text-xs text-slate-500">{student.enrollmentNumber}</p>
+                  </div>
+                  <button type="button" disabled={deletingStudentId === student.id} onClick={() => removeStudent(student)} className="shrink-0 rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">
+                    {deletingStudentId === student.id ? 'Removing…' : 'Delete'}
+                  </button>
+                </div>
+                <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+                  <p className="m-0"><span className="text-xs text-slate-500">Class</span><strong className="block">{student.className}</strong></p>
+                  <p className="m-0"><span className="text-xs text-slate-500">Registered</span><strong className="block">{student.createdAt ? new Date(student.createdAt).toLocaleDateString() : '—'}</strong></p>
+                  <p className="m-0 min-w-0"><span className="text-xs text-slate-500">Email</span><a className="block truncate font-semibold text-indigo-700" href={`mailto:${student.email}`}>{student.email || 'Not provided'}</a></p>
+                  <p className="m-0"><span className="text-xs text-slate-500">Mobile</span>{student.mobile ? <a className="block font-semibold text-indigo-700" href={`tel:${student.mobile}`}>{formatStudentMobile(student.mobile)}</a> : <strong className="block">{formatStudentMobile(student.mobile)}</strong>}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full min-w-[900px] text-left text-sm">
+              <thead className="border-b text-xs uppercase text-slate-500">
+                <tr>{['Student', 'Enrollment no.', 'Class', 'Email', 'Mobile', 'Registered', ''].map((head, index) => <th key={`${head}-${index}`} className="px-3 py-3">{head}</th>)}</tr>
+              </thead>
+              <tbody>
+                {students.map((student) => (
+                  <tr key={student.id} className="border-b border-slate-100">
+                    <td className="px-3 py-3 font-bold">{student.name}</td>
+                    <td className="px-3 py-3 font-mono text-xs">{student.enrollmentNumber}</td>
+                    <td className="px-3 py-3">{student.className}</td>
+                    <td className="px-3 py-3">{student.email || 'Not provided'}</td>
+                    <td className="px-3 py-3">{student.mobile ? <a className="font-semibold text-indigo-700" href={`tel:${student.mobile}`}>{formatStudentMobile(student.mobile)}</a> : formatStudentMobile(student.mobile)}</td>
+                    <td className="px-3 py-3">{student.createdAt ? new Date(student.createdAt).toLocaleDateString() : '—'}</td>
+                    <td className="px-3 py-3">
+                      <button type="button" disabled={deletingStudentId === student.id} onClick={() => removeStudent(student)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">
+                        {deletingStudentId === student.id ? 'Removing…' : 'Delete'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {!students.length && <p className="py-8 text-center text-sm text-slate-500">No enrolled students found.</p>}
         </section>
       )}
@@ -523,7 +594,7 @@ function ScholarshipExam() {
           {selectedExam && !selectedClass && !selectedExam.classSchedules.length && <p className="rounded-xl bg-slate-50 p-5 text-sm text-slate-500">Add class schedules to this exam first.</p>}
           {resultRows.map((row) => (
             <article key={row.student.id} className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-100 p-4">
-              <div><h3 className="m-0 font-extrabold">{row.student.name}</h3><p className="m-0 mt-1 text-xs text-slate-500">{row.student.enrollmentNumber} · {row.status === 'submitted' ? `Submitted ${row.attempt?.submittedAt ? new Date(row.attempt.submittedAt).toLocaleString() : ''}` : row.status.replace('_', ' ')}</p></div>
+              <div><h3 className="m-0 font-extrabold">{row.student.name}</h3><p className="m-0 mt-1 text-xs text-slate-500">{row.student.enrollmentNumber} · {row.status === 'submitted' ? `Submitted ${row.attempt?.submittedAt ? new Date(row.attempt.submittedAt).toLocaleString() : ''}` : row.status.replace('_', ' ')}</p><p className="m-0 mt-1 text-xs text-slate-500">Mobile: {formatStudentMobile(row.student.mobile)}</p></div>
               <div className="flex items-center gap-3">
                 {row.status === 'submitted' ? <div className="text-right"><p className="m-0 font-black">{row.score} / {row.totalMarks}</p><p className="m-0 text-xs text-slate-500">{row.percentage}%</p></div> : <span className="text-sm text-slate-400">No result yet</span>}
                 {row.attempt?.id && <button type="button" onClick={() => showAttempt(row.attempt.id)} className="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-700">Full result</button>}

@@ -13,6 +13,7 @@ import {
   verifyScholarshipStudentToken,
 } from '../utils/authToken.js';
 import { createPasswordHash, verifyPassword } from '../utils/identity.js';
+import { indianMobileLookupValues, normalizeIndianMobile } from '../utils/indianMobile.js';
 import { saveScholarshipStudentSession } from '../utils/scholarshipSession.js';
 import {
   isScholarshipResultReleased,
@@ -213,20 +214,20 @@ router.post('/students/signup', signupLimiter, async (request, response) => {
     name: clean(request.body.name),
     className: clean(request.body.className),
     email: clean(request.body.email).toLowerCase(),
-    mobile: clean(request.body.mobile).replace(/[^\d+]/g, ''),
+    mobile: normalizeIndianMobile(request.body.mobile),
     guardianName: clean(request.body.guardianName),
     password: String(request.body.password || ''),
   };
-  if (payload.name.length < 2 || !payload.className || !payload.email || !payload.mobile) {
-    response.status(400).json({ message: 'Name, class, email, and mobile number are required.' });
+  if (payload.name.length < 2 || !payload.className || !payload.email) {
+    response.status(400).json({ message: 'Name, class, and email are required.' });
     return;
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payload.email)) {
     response.status(400).json({ message: 'Enter a valid email address.' });
     return;
   }
-  if (!/^\+?\d{10,15}$/.test(payload.mobile)) {
-    response.status(400).json({ message: 'Enter a valid mobile number with 10 to 15 digits.' });
+  if (!payload.mobile) {
+    response.status(400).json({ message: 'Enter a valid 10-digit Indian mobile number.' });
     return;
   }
   if (payload.password.length < 8 || payload.password.length > 128) {
@@ -237,9 +238,10 @@ router.post('/students/signup', signupLimiter, async (request, response) => {
     response.status(400).json({ message: 'Choose a class currently accepting exam registrations.' });
     return;
   }
+  const mobileValues = indianMobileLookupValues(payload.mobile);
   if (await ScholarshipStudent.exists({
     isActive: true,
-    $or: [{ email: payload.email }, { mobile: payload.mobile }],
+    $or: [{ email: payload.email }, { mobile: { $in: mobileValues } }],
   })) {
     response.status(409).json({
       message: 'This email or mobile is already linked to a family account. Sign in and add the student as a sibling.',
@@ -300,8 +302,14 @@ router.post('/students/login', loginLimiter, async (request, response) => {
   } else {
     const field = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ? 'email' : 'mobile';
     lookupType = field;
-    const value = field === 'mobile' ? identifier.replace(/[^\d+]/g, '') : normalized;
-    candidates = await ScholarshipStudent.find({ [field]: value, isActive: true }).select('+passwordHash');
+    if (field === 'mobile') {
+      const mobileValues = indianMobileLookupValues(identifier);
+      candidates = mobileValues.length
+        ? await ScholarshipStudent.find({ mobile: { $in: mobileValues }, isActive: true }).select('+passwordHash')
+        : [];
+    } else {
+      candidates = await ScholarshipStudent.find({ email: normalized, isActive: true }).select('+passwordHash');
+    }
   }
   const validFamilies = new Map();
   for (const candidate of candidates) {
@@ -411,6 +419,51 @@ router.post('/students/logout', (request, response, next) => {
     return;
   }
   response.status(204).end();
+});
+
+router.put('/students/profile', requireScholarshipStudent, async (request, response) => {
+  const name = clean(request.body.name);
+  const email = clean(request.body.email).toLowerCase();
+  const mobile = normalizeIndianMobile(request.body.mobile);
+  if (name.length < 2 || name.length > 120) {
+    response.status(400).json({ message: 'Student name must be between 2 and 120 characters.' });
+    return;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    response.status(400).json({ message: 'Enter a valid email address.' });
+    return;
+  }
+  if (!mobile) {
+    response.status(400).json({ message: 'Enter a valid 10-digit Indian mobile number.' });
+    return;
+  }
+
+  const familyId = request.scholarshipStudent.familyId;
+  const mobileValues = indianMobileLookupValues(mobile);
+  const contactInUse = await ScholarshipStudent.exists({
+    isActive: true,
+    familyId: { $ne: familyId },
+    $or: [{ email }, { mobile: { $in: mobileValues } }],
+  });
+  if (contactInUse) {
+    response.status(409).json({ message: 'That email or mobile number is already linked to another family account.' });
+    return;
+  }
+
+  await ScholarshipStudent.updateMany(
+    { familyId, isActive: true },
+    { $set: { email, mobile } }
+  );
+  const student = await ScholarshipStudent.findOneAndUpdate(
+    { _id: request.scholarshipStudent._id, familyId, isActive: true },
+    { $set: { name } },
+    { new: true, runValidators: true }
+  ).lean();
+  if (!student) {
+    response.status(404).json({ message: 'Student account is no longer active.' });
+    return;
+  }
+  response.json({ student: safeStudent(student) });
 });
 
 router.post('/students/siblings', requireScholarshipStudent, async (request, response) => {
@@ -1021,6 +1074,7 @@ router.delete('/admin/exams/:examId', async (request, response) => {
 });
 
 router.get('/admin/students', async (request, response) => {
+  response.set('Cache-Control', 'no-store');
   const filter = {};
   const className = clean(request.query.className);
   const search = clean(request.query.search);
@@ -1037,6 +1091,33 @@ router.get('/admin/students', async (request, response) => {
   const students = await ScholarshipStudent.find({ ...filter, isActive: true })
     .sort({ createdAt: -1 }).lean();
   response.json({ students: students.map(safeStudent) });
+});
+
+router.delete('/admin/students/:studentId', async (request, response) => {
+  if (!isValidObjectId(request.params.studentId)) {
+    response.status(400).json({ message: 'Invalid student ID.' });
+    return;
+  }
+  const student = await ScholarshipStudent.findOne({
+    _id: request.params.studentId,
+    isActive: true,
+  });
+  if (!student) {
+    response.status(404).json({ message: 'Active student account not found.' });
+    return;
+  }
+  const activeAttempt = await ScholarshipExamAttempt.exists({
+    studentId: student._id,
+    status: 'in_progress',
+  });
+  if (activeAttempt) {
+    response.status(409).json({ message: 'This student has an exam in progress. Try again after it is submitted.' });
+    return;
+  }
+  student.isActive = false;
+  await student.save();
+  examUpdated();
+  response.status(204).end();
 });
 
 router.patch('/admin/exams/:examId/results/:className', async (request, response) => {

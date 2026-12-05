@@ -13,3 +13,74 @@ body {
   color: #0f172a;
   font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
+
+.scholarship-shell.theme-dark {
+  background: #0b1220;
+  color: #e2e8f0;
+}
+
+.scholarship-shell.theme-dark .scholarship-sidebar,
+.scholarship-shell.theme-dark .scholarship-topbar {
+  background: #111827;
+  border-color: #293548;
+}
+
+.scholarship-shell.theme-dark .scholarship-panel,
+.scholarship-shell.theme-dark .ant-card {
+  background: #111827;
+  border-color: #293548;
+  color: #e2e8f0;
+}
+
+.scholarship-shell.theme-dark .ant-card-head {
+  border-color: #293548;
+  color: #e2e8f0;
+}
+
+.scholarship-shell.theme-dark .ant-card-head-title,
+.scholarship-shell.theme-dark .ant-card-body {
+  color: #e2e8f0;
+}
+
+.scholarship-shell.theme-dark .text-slate-900,
+.scholarship-shell.theme-dark .text-slate-800,
+.scholarship-shell.theme-dark .text-slate-700 {
+  color: #e2e8f0;
+}
+
+.scholarship-shell.theme-dark .text-slate-600,
+.scholarship-shell.theme-dark .text-slate-500 {
+  color: #9aa8bd;
+}
+
+.scholarship-shell.theme-dark .border-slate-100,
+.scholarship-shell.theme-dark .border-slate-200 {
+  border-color: #293548;
+}
+
+.scholarship-shell.theme-dark .bg-slate-50 {
+  background-color: #172033;
+}
+
+.scholarship-shell.theme-dark .ant-input,
+.scholarship-shell.theme-dark .ant-input-affix-wrapper,
+.scholarship-shell.theme-dark .ant-select-selector {
+  background: #0f172a !important;
+  border-color: #37445a !important;
+  color: #e2e8f0 !important;
+}
+
+.scholarship-shell.theme-dark .ant-input-group-addon {
+  background: #1e293b;
+  border-color: #37445a;
+  color: #e2e8f0;
+}
+
+.scholarship-shell.theme-dark .ant-form-item-label > label {
+  color: #cbd5e1;
+}
+
+.scholarship-shell.theme-dark .ant-input::placeholder,
+.scholarship-shell.theme-dark .ant-select-selection-placeholder {
+  color: #718096;
+}

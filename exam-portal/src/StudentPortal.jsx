@@ -1,6 +1,6 @@
 import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Form, Input, Modal, Progress, Radio, Select, Spin, Tag } from 'antd';
-import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, CheckOutlined, ClockCircleOutlined, FileTextOutlined, LockOutlined, LogoutOutlined, PlusOutlined, SafetyCertificateOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Form, Input, Modal, Progress, Radio, Select, Space, Spin, Tag } from 'antd';
+import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, CheckOutlined, ClockCircleOutlined, CloseOutlined, FileTextOutlined, HomeOutlined, LockOutlined, LogoutOutlined, MailOutlined, MenuOutlined, MoonOutlined, PhoneOutlined, PlusOutlined, SafetyCertificateOutlined, SettingOutlined, SunOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { apiRequest, clearStudentAccessToken, setStudentAccessToken } from './api.js';
 import Logo from '../../frontend/src/assets/logo.png';
@@ -13,6 +13,35 @@ const signupSteps = [
   { title: 'Guardian', description: 'Parent or guardian contact', fields: ['guardianName', 'mobile', 'email'] },
   { title: 'Password', description: 'Secure your account', fields: ['password'] },
 ];
+const nationalMobile = (value) => {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  return digits.length === 10 ? digits : '';
+};
+const readStoredTheme = () => {
+  try {
+    return localStorage.getItem('mgps-scholarship-theme') === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+};
+
+function IndiaMobileInput({ value = '', onChange, ...inputProps }) {
+  return (
+    <Space.Compact className="w-full">
+      <Input aria-label="India country code, fixed at plus 91" value="🇮🇳 +91" readOnly className="!w-24 !cursor-default !bg-slate-50 !text-center" />
+      <Input
+        {...inputProps}
+        value={value}
+        maxLength={10}
+        inputMode="numeric"
+        autoComplete="tel-national"
+        className={`min-w-0 flex-1 ${inputProps.className || ''}`}
+        onChange={(event) => onChange?.(event.target.value.replace(/\D/g, '').slice(0, 10))}
+      />
+    </Space.Compact>
+  );
+}
 
 function AuthField({ icon: Icon, children, ...inputProps }) {
   return (
@@ -92,8 +121,11 @@ function StudentSignupForm({ classes, busy, onSignup }) {
           <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Parent / Guardian Name</span>} name="guardianName">
             <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={120} autoComplete="name" placeholder="Guardian name" className="!px-0 !font-semibold" /></AuthField>
           </Form.Item>
-          <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Mobile Number</span>} name="mobile" rules={[{ required: true, message: 'Enter a mobile number.' }]}>
-            <AuthField icon={UserOutlined}><Input variant="borderless" size="large" maxLength={20} autoComplete="tel" placeholder="Mobile number" className="!px-0 !font-semibold" /></AuthField>
+          <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Mobile Number</span>} name="mobile" rules={[
+            { required: true, message: 'Enter a mobile number.' },
+            { pattern: /^[6-9]\d{9}$/, message: 'Enter exactly 10 valid Indian mobile digits.' },
+          ]}>
+            <IndiaMobileInput size="large" placeholder="10-digit mobile number" />
           </Form.Item>
         </div>
         <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Parent / Guardian Email</span>} name="email" rules={[{ required: true, type: 'email', message: 'Enter a valid email address.' }]}>
@@ -104,7 +136,7 @@ function StudentSignupForm({ classes, busy, onSignup }) {
       <div aria-hidden={step !== 2} style={{ display: step === 2 ? undefined : 'none' }}>
         <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm">
           <p className="mb-1 font-bold text-slate-800">{values.name || 'Student'} · {values.className || 'Class'}</p>
-          <p className="m-0 text-xs text-slate-500">{values.email || 'Parent email'} · {values.mobile || 'Mobile number'}</p>
+          <p className="m-0 text-xs text-slate-500">{values.email || 'Parent email'} · {values.mobile ? `🇮🇳 +91 ${values.mobile}` : 'Mobile number'}</p>
         </div>
         <Form.Item label={<span className="text-xs font-bold tracking-wide text-slate-700">Create Password</span>} name="password" rules={[{ required: true, min: 8, message: 'Password must be at least 8 characters.' }]}>
           <AuthField icon={LockOutlined}><Input.Password variant="borderless" size="large" autoComplete="new-password" placeholder="Minimum 8 characters" className="!px-0 !font-semibold" /></AuthField>
@@ -162,6 +194,9 @@ function StudentPortal() {
   const [resultExam, setResultExam] = useState(null);
   const [loginResult, setLoginResult] = useState(null);
   const [familyLogin, setFamilyLogin] = useState(false);
+  const [theme, setTheme] = useState(readStoredTheme);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
   const submitInFlight = useRef(false);
   const finishInFlight = useRef(false);
 
@@ -208,6 +243,13 @@ function StudentPortal() {
 
   useEffect(() => { loadSession(); }, [loadSession]);
   useEffect(() => {
+    try {
+      localStorage.setItem('mgps-scholarship-theme', theme);
+    } catch {
+      setError('Theme preference could not be saved in this browser.');
+    }
+  }, [theme]);
+  useEffect(() => {
     if (session?.student && page === 'home') loadExams();
   }, [loadExams, page, session?.student]);
 
@@ -215,7 +257,10 @@ function StudentPortal() {
     setBusy(true);
     setError('');
     try {
-      const data = await apiRequest('/scholarship-exams/students/signup', { method: 'POST', body: values });
+      const data = await apiRequest('/scholarship-exams/students/signup', {
+        method: 'POST',
+        body: { ...values, mobile: `+91${values.mobile}` },
+      });
       setStudentAccessToken(data.token);
       setSession({ student: data.student, siblings: data.siblings });
       setEnrollmentNotice(data.student);
@@ -257,6 +302,33 @@ function StudentPortal() {
       setPage('home');
     } catch (selectError) {
       setError(selectError.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updateProfile = async (values) => {
+    setBusy(true);
+    setError('');
+    setProfileSaved(false);
+    try {
+      const data = await apiRequest('/scholarship-exams/students/profile', {
+        method: 'PUT',
+        body: { ...values, mobile: `+91${values.mobile}` },
+      });
+      setSession((current) => ({
+        ...current,
+        student: data.student,
+        siblings: (current?.siblings || []).map((sibling) => ({
+          ...sibling,
+          name: sibling.enrollmentNumber === data.student.enrollmentNumber ? data.student.name : sibling.name,
+          email: data.student.email,
+          mobile: data.student.mobile,
+        })),
+      }));
+      setProfileSaved(true);
+    } catch (profileError) {
+      setError(profileError.message);
     } finally {
       setBusy(false);
     }
@@ -661,35 +733,175 @@ function StudentPortal() {
     value: sibling.enrollmentNumber,
     label: `${sibling.name} · ${sibling.className} · ${sibling.enrollmentNumber}`,
   }));
-  return (
-    <main className="min-h-screen bg-[#f4f6fb] text-slate-800">
-      <header className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 shadow-sm sm:px-8">
-        <div className="flex items-center gap-3"><div className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-600 text-lg text-white"><TrophyOutlined /></div><div><p className="m-0 text-xs font-bold uppercase tracking-wider text-indigo-600">MGPS Scholarship Exam</p><h1 className="m-0 text-base font-bold">{student.name}</h1></div></div>
-        <div className="flex flex-wrap items-center gap-2">
-          {siblingOptions.length > 1 && <Select value={student.enrollmentNumber} options={siblingOptions} onChange={selectStudent} className="min-w-[220px]" />}
-          <Button icon={<PlusOutlined />} onClick={() => setSiblingsOpen(true)}>Add sibling</Button>
-          <Button icon={<LogoutOutlined />} onClick={logout} loading={busy}>Sign out</Button>
+  const studentLinks = [
+    { page: 'home', label: 'My exams', icon: HomeOutlined },
+    { page: 'profile', label: 'Profile', icon: UserOutlined },
+    { page: 'settings', label: 'Settings', icon: SettingOutlined },
+  ];
+  const navigateTo = (nextPage) => {
+    setPage(nextPage);
+    setSidebarOpen(false);
+    setError('');
+  };
+  const sidebarContent = (mobile = false) => (
+    <>
+      <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-5">
+        <img src={Logo} alt="Marigold School" className="h-12 w-12 shrink-0 object-contain" />
+        <div className="min-w-0 flex-1">
+          <p className="m-0 truncate text-sm font-black text-slate-900">Marigold School</p>
+          <p className="m-0 mt-0.5 truncate text-[11px] font-semibold text-slate-500">Scholarship Exam Portal</p>
         </div>
-      </header>
-      <div className="mx-auto max-w-6xl px-4 py-7 sm:px-8">
-        {error && <Alert className="mb-5" type="error" showIcon message={error} closable onClose={() => setError('')} />}
-        <section className="mb-6 rounded-2xl bg-gradient-to-r from-[#1b2b54] to-[#4768e8] p-6 text-white shadow-lg sm:p-8">
-          <p className="m-0 text-xs font-bold uppercase tracking-widest text-blue-100/70">Your scholarship exam workspace</p>
-          <h2 className="mb-1 mt-2 text-2xl font-semibold">Welcome, {student.name.split(' ')[0]}</h2>
-          <p className="m-0 text-sm text-blue-100/80">{student.className} <span className="px-2">·</span> Enrollment number <strong className="text-white">{student.enrollmentNumber}</strong></p>
-          <p className="mb-0 mt-2 text-xs text-blue-100/70">Keep your enrollment number safe. Use it with your password to sign in again.</p>
-        </section>
-        <div className="mb-4 flex items-end justify-between gap-3"><div><h2 className="m-0 text-xl font-bold">Your exams</h2><p className="m-0 mt-1 text-sm text-slate-500">Only exams assigned to {student.className} appear here.</p></div><Button icon={<BookOutlined />} onClick={loadExams}>Refresh</Button></div>
-        <div className="grid gap-4 md:grid-cols-2">
-          {exams.map((exam) => {
-            const available = exam.status === 'available' || exam.status === 'in_progress';
-            const resultReady = exam.resultsReleased && exam.status === 'submitted';
-            return <Card key={exam.id} className="rounded-2xl shadow-sm" title={<div><p className="m-0 font-bold">{exam.title}</p><p className="m-0 mt-1 text-xs font-normal text-slate-500">{exam.academicSession}</p></div>} extra={<Tag color={exam.status === 'submitted' ? 'green' : available ? 'blue' : 'default'}>{exam.status.replace('_', ' ')}</Tag>}>
-              <div className="space-y-2 text-sm text-slate-600"><p className="m-0"><ClockCircleOutlined className="mr-2" />{formatDate(exam.startsAt)} – {formatDate(exam.endsAt)}</p>{exam.score !== null && <p className="m-0 font-semibold">Score: {exam.score} / {exam.totalMarks}</p>}{exam.resultsReleased ? <p className="m-0 text-xs text-emerald-700">Results published for your class</p> : <p className="m-0 text-xs text-slate-500">Result: {exam.resultReleaseAt ? `Coming soon · ${formatDate(exam.resultReleaseAt)}` : 'Coming soon'}</p>}</div>
-              <div className="mt-5 flex flex-wrap gap-2">{available && <Button type="primary" onClick={() => openExam(exam)}>{exam.status === 'in_progress' ? 'Resume test' : 'View instructions & start'}</Button>}{exam.status === 'submitted' && <Button disabled={!resultReady} onClick={() => showResult(exam)}>{resultReady ? 'Full result' : 'Results coming soon'}</Button>}</div>
-            </Card>;
-          })}
-          {!exams.length && <Card className="rounded-2xl text-center md:col-span-2"><TrophyOutlined className="text-3xl text-indigo-500" /><p className="mb-0 mt-3 font-semibold">No exams are scheduled for your class yet.</p><p className="mb-0 mt-1 text-sm text-slate-500">Your school will publish exams and instructions here.</p></Card>}
+        {mobile && <button type="button" onClick={() => setSidebarOpen(false)} aria-label="Close menu" className="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"><CloseOutlined /></button>}
+      </div>
+      <nav aria-label="Student portal" className="flex-1 space-y-1 px-3 py-5">
+        {studentLinks.map(({ page: targetPage, label, icon: LinkIcon }) => (
+          <button
+            key={targetPage}
+            type="button"
+            onClick={() => navigateTo(targetPage)}
+            aria-current={page === targetPage ? 'page' : undefined}
+            className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-bold transition ${
+              page === targetPage
+                ? 'bg-indigo-50 text-indigo-700'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <LinkIcon className="text-base" />
+            {label}
+          </button>
+        ))}
+      </nav>
+      <div className="border-t border-slate-100 p-4">
+        <button type="button" onClick={() => navigateTo('profile')} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-slate-50">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-indigo-100 font-black text-indigo-700">{student.name.slice(0, 1).toUpperCase()}</span>
+          <span className="min-w-0">
+            <strong className="block truncate text-sm text-slate-800">{student.name}</strong>
+            <small className="block truncate text-xs text-slate-500">{student.className} · Profile</small>
+          </span>
+        </button>
+      </div>
+    </>
+  );
+  const currentPageTitle = page === 'profile' ? 'Your profile' : page === 'settings' ? 'Settings' : 'Scholarship exams';
+  const currentPageDescription = page === 'profile'
+    ? 'Your student details and family contact information.'
+    : page === 'settings'
+      ? 'Personalize how your exam portal looks.'
+      : 'Your class exams, instructions, and results.';
+  return (
+    <main className={`scholarship-shell flex min-h-screen text-slate-800 ${theme === 'dark' ? 'theme-dark' : 'bg-[#f4f6fb]'}`}>
+      {sidebarOpen && <div className="fixed inset-0 z-40 lg:hidden">
+        <button type="button" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} className="absolute inset-0 bg-slate-950/50" />
+        <aside className="scholarship-sidebar absolute inset-y-0 left-0 flex w-[min(84vw,290px)] flex-col border-r border-slate-200 bg-white shadow-2xl">
+          {sidebarContent(true)}
+        </aside>
+      </div>}
+      <aside className="scholarship-sidebar sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
+        {sidebarContent()}
+      </aside>
+      <div className="min-w-0 flex-1">
+        <header className="scholarship-topbar sticky top-0 z-20 flex min-h-[72px] items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 shadow-sm backdrop-blur sm:px-7">
+          <div className="flex min-w-0 items-center gap-3">
+            <Button className="!grid !h-10 !w-10 !shrink-0 !place-items-center lg:!hidden" aria-label="Open navigation" icon={<MenuOutlined />} onClick={() => setSidebarOpen(true)} />
+            <img src={Logo} alt="Marigold School" className="h-9 w-9 shrink-0 object-contain lg:hidden" />
+            <div className="min-w-0">
+              <p className="m-0 truncate text-xs font-bold uppercase tracking-wider text-indigo-600">MGPS Scholarship Exam</p>
+              <h1 className="m-0 truncate text-base font-bold text-slate-900">{currentPageTitle}</h1>
+              <p className="hidden truncate text-xs text-slate-500 sm:block">{currentPageDescription}</p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {siblingOptions.length > 1 && <Select aria-label="Select student" value={student.enrollmentNumber} options={siblingOptions} onChange={selectStudent} className="w-36 sm:w-auto sm:min-w-[210px]" />}
+            <Button aria-label="Add sibling" icon={<PlusOutlined />} onClick={() => setSiblingsOpen(true)}><span className="hidden sm:inline">Add sibling</span></Button>
+            <Button aria-label="Sign out" icon={<LogoutOutlined />} onClick={logout} loading={busy}><span className="hidden sm:inline">Sign out</span></Button>
+          </div>
+        </header>
+        <div className="scholarship-content mx-auto max-w-6xl px-4 py-6 sm:px-7 sm:py-7">
+          {error && <Alert className="mb-5" type="error" showIcon message={error} closable onClose={() => setError('')} />}
+          {profileSaved && <Alert className="mb-5" type="success" showIcon message="Your profile has been updated." closable onClose={() => setProfileSaved(false)} />}
+          {page === 'home' && <>
+            <section className="mb-6 rounded-2xl bg-gradient-to-r from-[#1b2b54] to-[#4768e8] p-6 text-white shadow-lg sm:p-8">
+              <p className="m-0 text-xs font-bold uppercase tracking-widest text-blue-100/70">Your scholarship exam workspace</p>
+              <h2 className="mb-1 mt-2 text-2xl font-semibold">Welcome, {student.name.split(' ')[0]}</h2>
+              <p className="m-0 text-sm text-blue-100/80">{student.className} <span className="px-2">·</span> Enrollment number <strong className="text-white">{student.enrollmentNumber}</strong></p>
+              <p className="mb-0 mt-2 text-xs text-blue-100/70">Keep your enrollment number safe. Use it with your password to sign in again.</p>
+            </section>
+            <div className="mb-4 flex items-end justify-between gap-3"><div><h2 className="m-0 text-xl font-bold">Your exams</h2><p className="m-0 mt-1 text-sm text-slate-500">Only exams assigned to {student.className} appear here.</p></div><Button icon={<BookOutlined />} onClick={loadExams}>Refresh</Button></div>
+            <div className="grid gap-4 md:grid-cols-2">
+              {exams.map((exam) => {
+                const available = exam.status === 'available' || exam.status === 'in_progress';
+                const resultReady = exam.resultsReleased && exam.status === 'submitted';
+                return <Card key={exam.id} className="rounded-2xl shadow-sm" title={<div><p className="m-0 font-bold">{exam.title}</p><p className="m-0 mt-1 text-xs font-normal text-slate-500">{exam.academicSession}</p></div>} extra={<Tag color={exam.status === 'submitted' ? 'green' : available ? 'blue' : 'default'}>{exam.status.replace('_', ' ')}</Tag>}>
+                  <div className="space-y-2 text-sm text-slate-600"><p className="m-0"><ClockCircleOutlined className="mr-2" />{formatDate(exam.startsAt)} – {formatDate(exam.endsAt)}</p>{exam.score !== null && <p className="m-0 font-semibold">Score: {exam.score} / {exam.totalMarks}</p>}{exam.resultsReleased ? <p className="m-0 text-xs text-emerald-700">Results published for your class</p> : <p className="m-0 text-xs text-slate-500">Result: {exam.resultReleaseAt ? `Coming soon · ${formatDate(exam.resultReleaseAt)}` : 'Coming soon'}</p>}</div>
+                  <div className="mt-5 flex flex-wrap gap-2">{available && <Button type="primary" onClick={() => openExam(exam)}>{exam.status === 'in_progress' ? 'Resume test' : 'View instructions & start'}</Button>}{exam.status === 'submitted' && <Button disabled={!resultReady} onClick={() => showResult(exam)}>{resultReady ? 'Full result' : 'Results coming soon'}</Button>}</div>
+                </Card>;
+              })}
+              {!exams.length && <Card className="rounded-2xl text-center md:col-span-2"><TrophyOutlined className="text-3xl text-indigo-500" /><p className="mb-0 mt-3 font-semibold">No exams are scheduled for your class yet.</p><p className="mb-0 mt-1 text-sm text-slate-500">Your school will publish exams and instructions here.</p></Card>}
+            </div>
+          </>}
+          {page === 'profile' && (
+            <div className="grid gap-5 xl:grid-cols-[0.8fr_1.2fr]">
+              <Card className="scholarship-panel rounded-2xl shadow-sm">
+                <div className="flex items-center gap-4">
+                  <img src={Logo} alt="Marigold School" className="h-16 w-16 shrink-0 rounded-xl border border-slate-100 bg-white p-1 object-contain" />
+                  <div className="min-w-0"><h2 className="m-0 truncate text-xl font-black">{student.name}</h2><p className="m-0 mt-1 text-sm text-slate-500">{student.className} · Student</p></div>
+                </div>
+                <div className="mt-6 space-y-4 border-t border-slate-100 pt-5 text-sm">
+                  <p className="m-0"><span className="text-xs font-semibold uppercase text-slate-500">Enrollment number</span><strong className="mt-1 block font-mono">{student.enrollmentNumber}</strong></p>
+                  <p className="m-0"><span className="text-xs font-semibold uppercase text-slate-500">Parent / guardian</span><strong className="mt-1 block">{student.guardianName || 'Not provided'}</strong></p>
+                  <p className="m-0 flex items-center gap-2"><MailOutlined className="text-indigo-600" /><span className="break-all">{student.email}</span></p>
+                  <p className="m-0 flex items-center gap-2"><PhoneOutlined className="text-indigo-600" /><span>+91 {nationalMobile(student.mobile) || student.mobile}</span></p>
+                </div>
+              </Card>
+              <Card className="scholarship-panel rounded-2xl shadow-sm" title={<span className="font-bold">Edit profile and family contact</span>}>
+                <p className="mb-5 text-sm text-slate-500">Your email and mobile number are shared by siblings on this family account.</p>
+                <Form
+                  key={student.enrollmentNumber}
+                  layout="vertical"
+                  initialValues={{ name: student.name, email: student.email, mobile: nationalMobile(student.mobile) }}
+                  onFinish={updateProfile}
+                >
+                  <Form.Item label="Student name" name="name" rules={[{ required: true, min: 2, max: 120, message: 'Enter a name between 2 and 120 characters.' }]}>
+                    <Input size="large" maxLength={120} autoComplete="name" />
+                  </Form.Item>
+                  <Form.Item label="Family email" name="email" rules={[{ required: true, type: 'email', message: 'Enter a valid email address.' }]}>
+                    <Input size="large" type="email" autoComplete="email" />
+                  </Form.Item>
+                  <Form.Item label="Family mobile number" name="mobile" rules={[
+                    { required: true, message: 'Enter a mobile number.' },
+                    { pattern: /^[6-9]\d{9}$/, message: 'Enter exactly 10 valid Indian mobile digits.' },
+                  ]}>
+                    <IndiaMobileInput size="large" placeholder="10-digit mobile number" />
+                  </Form.Item>
+                  <Button type="primary" htmlType="submit" loading={busy}>Save changes</Button>
+                </Form>
+              </Card>
+            </div>
+          )}
+          {page === 'settings' && (
+            <Card className="scholarship-panel max-w-2xl rounded-2xl shadow-sm" title={<span className="font-bold">Appearance</span>}>
+              <p className="mb-5 text-sm text-slate-500">Choose a comfortable theme for this device. Your choice is saved in this browser.</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {[
+                  { value: 'light', label: 'Light theme', description: 'Bright and clear', icon: SunOutlined },
+                  { value: 'dark', label: 'Dark theme', description: 'Low-light friendly', icon: MoonOutlined },
+                ].map(({ value, label, description, icon: ThemeIcon }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={theme === value}
+                    onClick={() => setTheme(value)}
+                    className={`flex items-center gap-3 rounded-xl border p-4 text-left transition ${
+                      theme === value ? 'border-indigo-500 bg-indigo-50 ring-2 ring-indigo-100' : 'border-slate-200 hover:border-indigo-300'
+                    }`}
+                  >
+                    <ThemeIcon className="text-xl text-indigo-600" />
+                    <span><strong className="block text-sm">{label}</strong><small className="text-xs text-slate-500">{description}</small></span>
+                  </button>
+                ))}
+              </div>
+            </Card>
+          )}
         </div>
       </div>
 
