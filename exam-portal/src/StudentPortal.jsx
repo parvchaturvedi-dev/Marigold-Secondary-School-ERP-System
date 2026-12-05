@@ -2,7 +2,7 @@ import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from 
 import { Alert, Button, Card, Form, Input, Modal, Progress, Radio, Select, Spin, Tag } from 'antd';
 import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, CheckOutlined, ClockCircleOutlined, FileTextOutlined, LockOutlined, LogoutOutlined, PlusOutlined, SafetyCertificateOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { apiRequest } from './api.js';
+import { apiRequest, clearStudentAccessToken, setStudentAccessToken } from './api.js';
 import Logo from '../../frontend/src/assets/logo.png';
 
 const formatDate = (value) => (value ? dayjs(value).format('DD MMM YYYY, h:mm A') : 'Not scheduled');
@@ -174,8 +174,13 @@ function StudentPortal() {
       ]);
       setClasses(classResponse.classes.map((name) => ({ value: name, label: name })));
       if (current.authenticated) {
-        setSession(current);
+        setStudentAccessToken(current.token);
+        const sessionData = { ...current };
+        delete sessionData.token;
+        setSession(sessionData);
         setPage(current.requiresStudentSelection ? 'select-student' : 'home');
+      } else {
+        clearStudentAccessToken();
       }
     } catch (loadError) {
       setError(loadError.message);
@@ -189,6 +194,14 @@ function StudentPortal() {
       const data = await apiRequest('/scholarship-exams/students/exams');
       setExams(data.exams);
     } catch (loadError) {
+      if (loadError.status === 401) {
+        clearStudentAccessToken();
+        setSession(null);
+        setExams([]);
+        setPage('login');
+        setError('Your sign-in expired. Please sign in again.');
+        return;
+      }
       setError(loadError.message);
     }
   }, []);
@@ -203,6 +216,7 @@ function StudentPortal() {
     setError('');
     try {
       const data = await apiRequest('/scholarship-exams/students/signup', { method: 'POST', body: values });
+      setStudentAccessToken(data.token);
       setSession({ student: data.student, siblings: data.siblings });
       setEnrollmentNotice(data.student);
       setPage('home');
@@ -218,8 +232,11 @@ function StudentPortal() {
     setError('');
     try {
       const data = await apiRequest('/scholarship-exams/students/login', { method: 'POST', body: values });
-      setSession(data);
-      setLoginResult(data);
+      setStudentAccessToken(data.token);
+      const sessionData = { ...data };
+      delete sessionData.token;
+      setSession(sessionData);
+      setLoginResult({ siblings: data.siblings });
       setPage(data.requiresStudentSelection ? 'select-student' : 'home');
     } catch (loginError) {
       setError(loginError.message);
@@ -235,6 +252,7 @@ function StudentPortal() {
         method: 'POST',
         body: { enrollmentNumber },
       });
+      setStudentAccessToken(data.token);
       setSession((current) => ({ ...current, student: data.student, requiresStudentSelection: false }));
       setPage('home');
     } catch (selectError) {
@@ -248,6 +266,7 @@ function StudentPortal() {
     setBusy(true);
     try {
       await apiRequest('/scholarship-exams/students/logout', { method: 'POST' });
+      clearStudentAccessToken();
       setSession(null);
       setExams([]);
       setExamAttempt(null);
@@ -267,10 +286,11 @@ function StudentPortal() {
       setSession((current) => ({ ...current, siblings: [...(current?.siblings || []), data.student] }));
       setEnrollmentNotice(data.student);
       setSiblingsOpen(false);
-      await apiRequest('/scholarship-exams/students/select', {
+      const selected = await apiRequest('/scholarship-exams/students/select', {
         method: 'POST',
         body: { enrollmentNumber: data.student.enrollmentNumber },
       });
+      setStudentAccessToken(selected.token);
       setSession((current) => ({ ...current, student: data.student, requiresStudentSelection: false }));
       await loadExams();
     } catch (siblingError) {

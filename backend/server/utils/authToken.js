@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SCHOLARSHIP_TOKEN_TTL_MS = 8 * 60 * 60 * 1000;
 const getAuthSecret = () => {
   const secret =
     process.env.JWT_SECRET ||
@@ -27,18 +28,12 @@ const base64UrlDecode = (value) =>
 const sign = (payload) =>
   createHmac('sha256', SECRET).update(payload).digest('base64url');
 
-export const createAuthToken = (user) => {
-  const payload = base64UrlEncode({
-    sub: user._id.toString(),
-    username: user.username,
-    role: user.role,
-    iat: Date.now(),
-    exp: Date.now() + TOKEN_TTL_MS,
-  });
+const createSignedToken = (claims) => {
+  const payload = base64UrlEncode(claims);
   return `${payload}.${sign(payload)}`;
 };
 
-export const verifyAuthToken = (token = '') => {
+const verifySignedToken = (token = '') => {
   try {
     const [payload, signature] = token.split('.');
     if (!payload || !signature) return null;
@@ -53,13 +48,49 @@ export const verifyAuthToken = (token = '') => {
       return null;
     }
 
-    const decoded = base64UrlDecode(payload);
-    if (!decoded?.username || !decoded?.role || Number(decoded.exp) < Date.now()) {
-      return null;
-    }
-
-    return decoded;
+    return base64UrlDecode(payload);
   } catch {
     return null;
   }
+};
+
+export const createAuthToken = (user) => {
+  const now = Date.now();
+  return createSignedToken({
+    sub: user._id.toString(),
+    username: user.username,
+    role: user.role,
+    iat: now,
+    exp: now + TOKEN_TTL_MS,
+  });
+};
+
+export const verifyAuthToken = (token = '') => {
+  const decoded = verifySignedToken(token);
+  if (!decoded?.username || !decoded?.role || Number(decoded.exp) < Date.now()) return null;
+  return decoded;
+};
+
+export const createScholarshipStudentToken = ({ familyId, enrollmentNumber = '' }) => {
+  const now = Date.now();
+  return createSignedToken({
+    typ: 'scholarship_student',
+    familyId: String(familyId),
+    enrollmentNumber: String(enrollmentNumber),
+    iat: now,
+    exp: now + SCHOLARSHIP_TOKEN_TTL_MS,
+  });
+};
+
+export const verifyScholarshipStudentToken = (token = '') => {
+  const decoded = verifySignedToken(token);
+  if (
+    decoded?.typ !== 'scholarship_student' ||
+    !decoded.familyId ||
+    typeof decoded.enrollmentNumber !== 'string' ||
+    Number(decoded.exp) < Date.now()
+  ) {
+    return null;
+  }
+  return decoded;
 };

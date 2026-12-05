@@ -1,13 +1,23 @@
-const configuredBase = String(
-  import.meta.env.PROD ? '/api' : import.meta.env.VITE_API_BASE_URL || '/api'
-).trim().replace(/\/+$/, '');
+const configuredBase = String(import.meta.env.VITE_API_BASE_URL || '/api').trim().replace(/\/+$/, '');
 const API_BASE = configuredBase.endsWith('/api') ? configuredBase : `${configuredBase}/api`;
+const STUDENT_TOKEN_KEY = 'mgps_scholarship_student_token';
+
+export const setStudentAccessToken = (token) => {
+  if (!token) throw new Error('The exam sign-in did not return an access token.');
+  sessionStorage.setItem(STUDENT_TOKEN_KEY, token);
+};
+
+export const clearStudentAccessToken = () => {
+  sessionStorage.removeItem(STUDENT_TOKEN_KEY);
+};
 
 export const apiRequest = async (path, options = {}) => {
+  const token = sessionStorage.getItem(STUDENT_TOKEN_KEY);
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,
-    credentials: 'include',
+    credentials: 'omit',
     headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
       ...options.headers,
     },

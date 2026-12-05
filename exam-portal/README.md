@@ -17,7 +17,7 @@ Standalone React + Vite student portal for scholarship exam signup, login, exam 
 
 The Vite development server proxies `/api` requests to `http://localhost:5000`. Copy `.env.example` to `.env.local` to override the backend target or API base URL.
 
-For Vercel, set the project root directory to `exam-portal` and use the included `vercel.json` build/output settings. Production `/api/*` requests are proxied to the ERP API on the portal's own origin so the browser can persist the HTTP-only session cookie without cross-origin cookie handling. Local development can still override `VITE_API_BASE_URL`; no password or session token is stored by this frontend.
+For Vercel, set the project root directory to `exam-portal`, use the included `vercel.json` build/output settings, and set `VITE_API_BASE_URL` to the ERP API origin with the `/api` suffix. The portal uses a short-lived signed student token in `sessionStorage` and sends it as a Bearer token; it does not store the student's password.
 
 ## Build
 

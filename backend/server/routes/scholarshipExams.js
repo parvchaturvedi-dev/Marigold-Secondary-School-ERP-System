@@ -8,6 +8,10 @@ import ScholarshipExamClass from '../models/ScholarshipExamClass.js';
 import ScholarshipStudent from '../models/ScholarshipStudent.js';
 import { isMongoConnected } from '../db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
+import {
+  createScholarshipStudentToken,
+  verifyScholarshipStudentToken,
+} from '../utils/authToken.js';
 import { createPasswordHash, verifyPassword } from '../utils/identity.js';
 import { saveScholarshipStudentSession } from '../utils/scholarshipSession.js';
 import {
@@ -95,13 +99,21 @@ const asPublicExam = (exam, className) => {
 const familyStudents = (familyId) =>
   ScholarshipStudent.find({ familyId, isActive: true }).sort({ enrollmentNumber: 1 }).lean();
 
+const scholarshipStudentAuth = (request) => {
+  const authorization = request.get('authorization') || '';
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+  return verifyScholarshipStudentToken(token) || request.session?.scholarshipStudent;
+};
+
 const requireScholarshipStudent = async (request, response, next) => {
-  const auth = request.session?.scholarshipStudent;
+  const authorization = request.get('authorization') || '';
+  const auth = scholarshipStudentAuth(request);
   if (!auth?.familyId || !auth?.enrollmentNumber) {
     const hasSessionCookie = String(request.headers.cookie || '')
       .split(';')
       .some((cookie) => cookie.trim().startsWith('mgps_scholarship_sid='));
     console.warn('[scholarship-session] Student request has no active student session', {
+      hasBearerToken: authorization.startsWith('Bearer '),
       hasSessionCookie,
       sessionIsNew: request.session?.isNew ?? null,
       hasFamilySession: Boolean(auth?.familyId),
@@ -186,6 +198,10 @@ const loadAttempt = async (attemptId, student, response) => {
 };
 
 router.use(ensureMongo);
+router.use('/students', (_request, response, next) => {
+  response.set('Cache-Control', 'no-store');
+  next();
+});
 
 router.get('/classes', async (_request, response) => {
   const classes = await ScholarshipExamClass.find().sort({ name: 1 }).select('name').lean();
@@ -244,13 +260,15 @@ router.post('/students/signup', signupLimiter, async (request, response) => {
         enrollmentNumber,
         passwordHash,
       });
+      const studentAuth = { familyId, enrollmentNumber };
       saveScholarshipStudentSession(
         request,
         response,
-        { familyId, enrollmentNumber },
+        studentAuth,
         {
           student: safeStudent(student),
           siblings: [safeStudent(student)],
+          token: createScholarshipStudentToken(studentAuth),
         },
         201
       );
@@ -313,23 +331,25 @@ router.post('/students/login', loginLimiter, async (request, response) => {
     response.status(400).json({ message: 'Choose a valid enrollment number for this family account.' });
     return;
   }
+  const studentAuth = {
+    familyId,
+    enrollmentNumber: selected?.enrollmentNumber || '',
+  };
   saveScholarshipStudentSession(
     request,
     response,
-    {
-      familyId,
-      enrollmentNumber: selected?.enrollmentNumber || '',
-    },
+    studentAuth,
     {
       student: selected ? safeStudent(selected) : null,
       siblings: members.map(safeStudent),
       requiresStudentSelection: !selected,
+      token: createScholarshipStudentToken(studentAuth),
     }
   );
 });
 
 router.get('/students/session', async (request, response) => {
-  const auth = request.session?.scholarshipStudent;
+  const auth = scholarshipStudentAuth(request);
   if (!auth?.familyId) {
     response.json({ authenticated: false });
     return;
@@ -346,11 +366,16 @@ router.get('/students/session', async (request, response) => {
     student: selected ? safeStudent(selected) : null,
     siblings: members.map(safeStudent),
     requiresStudentSelection: !selected,
+    token: createScholarshipStudentToken({
+      familyId: auth.familyId,
+      enrollmentNumber: selected?.enrollmentNumber || '',
+    }),
   });
 });
 
 router.post('/students/select', async (request, response) => {
-  const familyId = request.session?.scholarshipStudent?.familyId;
+  const auth = scholarshipStudentAuth(request);
+  const familyId = auth?.familyId;
   const enrollmentNumber = normalizeEnrollment(request.body.enrollmentNumber);
   if (!familyId) {
     response.status(401).json({ message: 'Sign in to your exam account.' });
@@ -365,11 +390,18 @@ router.post('/students/select', async (request, response) => {
     request,
     response,
     { familyId, enrollmentNumber },
-    { student: safeStudent(student) }
+    {
+      student: safeStudent(student),
+      token: createScholarshipStudentToken({ familyId, enrollmentNumber }),
+    }
   );
 });
 
 router.post('/students/logout', (request, response, next) => {
+  if (!request.session?.scholarshipStudent) {
+    response.status(204).end();
+    return;
+  }
   delete request.session.scholarshipStudent;
   if (request.session) {
     request.session.save((error) => {
