@@ -1257,6 +1257,53 @@ router.get('/admin/students', async (request, response) => {
   response.json({ students: students.map(safeStudent) });
 });
 
+router.patch('/admin/students/:studentId', async (request, response) => {
+  if (!isValidObjectId(request.params.studentId)) {
+    response.status(400).json({ message: 'Invalid student ID.' });
+    return;
+  }
+
+  const email = clean(request.body?.email).toLowerCase();
+  const mobile = normalizeIndianMobile(request.body?.mobile);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    response.status(400).json({ message: 'Enter a valid email address.' });
+    return;
+  }
+  if (!mobile) {
+    response.status(400).json({ message: 'Enter a valid 10-digit Indian mobile number.' });
+    return;
+  }
+
+  const student = await ScholarshipStudent.findOne({
+    _id: request.params.studentId,
+    isActive: true,
+  }).select('_id familyId').lean();
+  if (!student) {
+    response.status(404).json({ message: 'Active student account not found.' });
+    return;
+  }
+
+  const contactInUse = await ScholarshipStudent.exists({
+    isActive: true,
+    familyId: { $ne: student.familyId },
+    $or: [{ email }, { mobile: { $in: indianMobileLookupValues(mobile) } }],
+  });
+  if (contactInUse) {
+    response.status(409).json({ message: 'That email or mobile number is already linked to another family account.' });
+    return;
+  }
+
+  await ScholarshipStudent.updateMany(
+    { familyId: student.familyId, isActive: true },
+    { $set: { email, mobile } }
+  );
+  const familyStudents = await ScholarshipStudent.find({
+    familyId: student.familyId,
+    isActive: true,
+  }).sort({ enrollmentNumber: 1 }).lean();
+  response.json({ students: familyStudents.map(safeStudent) });
+});
+
 router.delete('/admin/students/:studentId', async (request, response) => {
   if (!isValidObjectId(request.params.studentId)) {
     response.status(400).json({ message: 'Invalid student ID.' });
@@ -1265,7 +1312,7 @@ router.delete('/admin/students/:studentId', async (request, response) => {
   const student = await ScholarshipStudent.findOne({
     _id: request.params.studentId,
     isActive: true,
-  });
+  }).select('+passwordHash');
   if (!student) {
     response.status(404).json({ message: 'Active student account not found.' });
     return;

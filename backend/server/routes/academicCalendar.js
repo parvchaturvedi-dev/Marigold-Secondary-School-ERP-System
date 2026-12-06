@@ -55,7 +55,7 @@ router.get('/latest', ensureMongo, async (_request, response) => {
   const calendar = await AcademicCalendar.findOne().sort({ updatedAt: -1 });
 
   if (!calendar) {
-    response.status(404).json({ message: 'No academic calendar PDF has been published.' });
+    response.json(null);
     return;
   }
 

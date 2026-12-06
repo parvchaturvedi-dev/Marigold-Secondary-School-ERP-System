@@ -85,6 +85,9 @@ function ScholarshipExam() {
   const [examStep, setExamStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const [deletingStudentId, setDeletingStudentId] = useState('');
+  const [editingStudent, setEditingStudent] = useState(null);
+  const [studentContactDraft, setStudentContactDraft] = useState({ email: '', mobile: '' });
+  const [savingStudentContactId, setSavingStudentContactId] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -415,6 +418,39 @@ function ScholarshipExam() {
     }
   };
 
+  const editStudentContact = (student) => {
+    setEditingStudent(student);
+    setStudentContactDraft({
+      email: student.email || '',
+      mobile: student.mobile || '',
+    });
+    setError('');
+    setNotice('');
+  };
+
+  const saveStudentContact = async (event) => {
+    event.preventDefault();
+    if (!editingStudent) return;
+
+    setSavingStudentContactId(editingStudent.id);
+    setError('');
+    setNotice('');
+    try {
+      const data = await apiFetch(`${endpoint}/students/${editingStudent.id}`, {
+        method: 'PATCH',
+        body: studentContactDraft,
+      });
+      const updatedStudents = new Map(data.students.map((student) => [student.id, student]));
+      setStudents((current) => current.map((student) => updatedStudents.get(student.id) || student));
+      setNotice('Contact details updated for the family account.');
+      setEditingStudent(null);
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSavingStudentContactId('');
+    }
+  };
+
   const showAttempt = async (attemptId) => {
     try {
       setDetailResult(await apiFetch(`${endpoint}/attempts/${attemptId}`));
@@ -511,6 +547,66 @@ function ScholarshipExam() {
         <div role={error ? 'alert' : 'status'} className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-semibold ${error ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
           <span>{error || notice}</span>
           <button type="button" onClick={() => { setError(''); setNotice(''); }} aria-label="Dismiss message">×</button>
+        </div>
+      )}
+
+      {editingStudent && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="student-contact-title"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="student-contact-title" className="m-0 text-lg font-black">Edit student contact</h2>
+            <p className="mb-5 mt-1 text-sm text-slate-500">
+              This updates the shared login contact for {editingStudent.name} and active siblings in the same family account.
+            </p>
+            <form onSubmit={saveStudentContact} className="space-y-4">
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500">Email</span>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  maxLength={254}
+                  required
+                  value={studentContactDraft.email}
+                  onChange={(event) => setStudentContactDraft((current) => ({ ...current, email: event.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-500"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500">Mobile</span>
+                <input
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  maxLength={16}
+                  required
+                  value={studentContactDraft.mobile}
+                  onChange={(event) => setStudentContactDraft((current) => ({ ...current, mobile: event.target.value }))}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-500"
+                />
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={Boolean(savingStudentContactId)}
+                  onClick={() => setEditingStudent(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(savingStudentContactId)}
+                  className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                >
+                  {savingStudentContactId ? 'Saving…' : 'Save contact'}
+                </button>
+              </div>
+            </form>
+          </section>
         </div>
       )}
 
@@ -650,9 +746,14 @@ function ScholarshipExam() {
                     <h3 className="m-0 truncate font-bold">{student.name}</h3>
                     <p className="m-0 mt-1 font-mono text-xs text-slate-500">{student.enrollmentNumber}</p>
                   </div>
-                  <button type="button" disabled={deletingStudentId === student.id} onClick={() => removeStudent(student)} className="shrink-0 rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">
-                    {deletingStudentId === student.id ? 'Removing…' : 'Delete'}
-                  </button>
+                  <div className="flex shrink-0 gap-2">
+                    <button type="button" onClick={() => editStudentContact(student)} className="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-700">
+                      Edit contact
+                    </button>
+                    <button type="button" disabled={deletingStudentId === student.id} onClick={() => removeStudent(student)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">
+                      {deletingStudentId === student.id ? 'Removing…' : 'Delete'}
+                    </button>
+                  </div>
                 </div>
                 <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
                   <p className="m-0"><span className="text-xs text-slate-500">Class</span><strong className="block">{student.className}</strong></p>
@@ -666,7 +767,7 @@ function ScholarshipExam() {
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="border-b text-xs uppercase text-slate-500">
-                <tr>{['Student', 'Enrollment no.', 'Class', 'Email', 'Mobile', 'Registered', ''].map((head, index) => <th key={`${head}-${index}`} className="px-3 py-3">{head}</th>)}</tr>
+                <tr>{['Student', 'Enrollment no.', 'Class', 'Email', 'Mobile', 'Registered', 'Actions'].map((head, index) => <th key={`${head}-${index}`} className="px-3 py-3">{head}</th>)}</tr>
               </thead>
               <tbody>
                 {students.map((student) => (
@@ -678,9 +779,14 @@ function ScholarshipExam() {
                     <td className="px-3 py-3">{student.mobile ? <a className="font-semibold text-indigo-700" href={`tel:${student.mobile}`}>{formatStudentMobile(student.mobile)}</a> : formatStudentMobile(student.mobile)}</td>
                     <td className="px-3 py-3">{student.createdAt ? new Date(student.createdAt).toLocaleDateString() : '—'}</td>
                     <td className="px-3 py-3">
-                      <button type="button" disabled={deletingStudentId === student.id} onClick={() => removeStudent(student)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">
-                        {deletingStudentId === student.id ? 'Removing…' : 'Delete'}
-                      </button>
+                      <div className="flex gap-2">
+                        <button type="button" onClick={() => editStudentContact(student)} className="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-700">
+                          Edit
+                        </button>
+                        <button type="button" disabled={deletingStudentId === student.id} onClick={() => removeStudent(student)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">
+                          {deletingStudentId === student.id ? 'Removing…' : 'Delete'}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}

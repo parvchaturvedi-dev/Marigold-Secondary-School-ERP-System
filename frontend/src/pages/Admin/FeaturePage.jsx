@@ -264,7 +264,7 @@ const ChartElement = ({ element }) => {
         {element.title}
       </div>
       <div className="h-56 w-full">
-        <ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 1, height: 1 }}>
           {element.chartType === 'pie' ? (
             <PieChart>
               <Pie data={data} dataKey="value" nameKey="name" innerRadius={42} outerRadius={76} paddingAngle={2}>

@@ -594,7 +594,7 @@ const Dashboard = ({ session, setActivePage }) => {
               </div>
             ) : visibleFinanceData.length ? (
               <div className="h-[330px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 1, height: 1 }}>
                   <BarChart data={visibleFinanceData} margin={{ top: 22, right: 8, left: 3, bottom: 2 }}>
                     <CartesianGrid vertical={false} stroke="#eef0f5" />
                     <XAxis

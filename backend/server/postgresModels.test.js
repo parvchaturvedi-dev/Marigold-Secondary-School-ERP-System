@@ -72,3 +72,42 @@ test('PostgreSQL student login queries can retrieve and verify the selected pass
 
   assert.equal(verifyPassword(password, candidate.passwordHash), true);
 });
+
+test('saving a soft-deleted PostgreSQL student preserves the select:false password hash', async () => {
+  const student = {
+    _id: '507f1f77bcf86cd799439012',
+    familyId: 'family-1',
+    enrollmentNumber: 'MGPS-124',
+    name: 'Student',
+    className: '8',
+    email: 'student@example.org',
+    mobile: '1234567890',
+    guardianName: 'Guardian',
+    passwordHash: 'stored-hash',
+    isActive: true,
+  };
+  let savedDocument;
+
+  configurePostgresModels({
+    async query(sql, values) {
+      if (sql.startsWith('SELECT legacy_document')) {
+        return { rows: [{ legacy_document: student }] };
+      }
+      if (sql.startsWith('INSERT INTO')) {
+        savedDocument = JSON.parse(values[1]);
+        return { rows: [] };
+      }
+      throw new Error(`Unexpected PostgreSQL query: ${sql}`);
+    },
+  });
+
+  const account = await ScholarshipStudent.findOne({
+    _id: student._id,
+    isActive: true,
+  }).select('+passwordHash');
+  account.isActive = false;
+  await account.save();
+
+  assert.equal(savedDocument.isActive, false);
+  assert.equal(savedDocument.passwordHash, student.passwordHash);
+});
