@@ -28,6 +28,7 @@ const modelFiles = [
   'ScholarshipExamEnrollment',
   'ScholarshipExamClass',
   'ScholarshipStudent',
+  'ScholarshipPasswordConfig',
   'FraudAlert',
   'LeaveRequest',
   'Meeting',

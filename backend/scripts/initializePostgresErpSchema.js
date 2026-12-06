@@ -25,6 +25,7 @@ import '../server/models/ScholarshipExamAttempt.js';
 import '../server/models/ScholarshipExamEnrollment.js';
 import '../server/models/ScholarshipExamClass.js';
 import '../server/models/ScholarshipStudent.js';
+import '../server/models/ScholarshipPasswordConfig.js';
 import '../server/models/FraudAlert.js';
 import '../server/models/LeaveRequest.js';
 import '../server/models/Meeting.js';
@@ -221,6 +222,19 @@ const run = async () => {
     if (totalExpected !== totalLoaded) {
       throw new Error(`Overall PostgreSQL count mismatch: source ${totalExpected}, target ${totalLoaded}.`);
     }
+
+    const resetPasswordModel = mongoose.model('ScholarshipPasswordConfig');
+    await createTable(
+      client,
+      resetPasswordModel.collection.collectionName,
+      resetPasswordModel
+    );
+    await client.query(`
+      ALTER TABLE IF EXISTS public.scholarshipstudents
+        ADD COLUMN IF NOT EXISTS password_version DOUBLE PRECISION,
+        ADD COLUMN IF NOT EXISTS password_reset_by TEXT,
+        ADD COLUMN IF NOT EXISTS password_reset_at TIMESTAMPTZ
+    `);
 
     await client.query('COMMIT');
     transactionStarted = false;

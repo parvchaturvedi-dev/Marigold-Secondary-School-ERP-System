@@ -6,6 +6,7 @@ import '../server/models/ScholarshipExamAttempt.js';
 import '../server/models/ScholarshipExamEnrollment.js';
 import '../server/models/ScholarshipExamClass.js';
 import '../server/models/ScholarshipStudent.js';
+import '../server/models/ScholarshipPasswordConfig.js';
 
 const { Client } = pg;
 const quoteIdentifier = (identifier) => `"${String(identifier).replaceAll('"', '""')}"`;
@@ -59,6 +60,12 @@ const run = async () => {
          (${definitions.join(', ')})`
       );
     }
+    await client.query(`
+      ALTER TABLE IF EXISTS public.scholarshipstudents
+        ADD COLUMN IF NOT EXISTS password_version DOUBLE PRECISION,
+        ADD COLUMN IF NOT EXISTS password_reset_by TEXT,
+        ADD COLUMN IF NOT EXISTS password_reset_at TIMESTAMPTZ
+    `);
     await client.query('COMMIT');
     console.log('Scholarship exam PostgreSQL tables are ready.');
   } catch (error) {

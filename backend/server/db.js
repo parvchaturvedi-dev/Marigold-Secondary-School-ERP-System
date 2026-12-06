@@ -52,6 +52,20 @@ export const connectPostgres = async () => {
   try {
     const activePool = getPostgresPool();
     await activePool.query('SELECT 1');
+    await activePool.query(`
+      CREATE TABLE IF NOT EXISTS public.scholarshippasswordconfigs (
+        id TEXT PRIMARY KEY,
+        legacy_document JSONB NOT NULL,
+        password_hash TEXT,
+        updated_by TEXT,
+        created_at TIMESTAMPTZ,
+        updated_at TIMESTAMPTZ
+      );
+      ALTER TABLE IF EXISTS public.scholarshipstudents
+        ADD COLUMN IF NOT EXISTS password_version DOUBLE PRECISION,
+        ADD COLUMN IF NOT EXISTS password_reset_by TEXT,
+        ADD COLUMN IF NOT EXISTS password_reset_at TIMESTAMPTZ
+    `);
 
     const requiredTables = mongoose.modelNames().map((name) => {
       const model = mongoose.model(name);
