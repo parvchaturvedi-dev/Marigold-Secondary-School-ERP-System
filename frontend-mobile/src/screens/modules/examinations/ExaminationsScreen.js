@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -14,6 +14,7 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 
 import { apiRequest, API_BASE_URL } from "../../../api/apiClient";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 import AuroraBackground from "../../../shared/components/AuroraBackground";
 import GlassCard from "../../../shared/components/GlassCard";
 import PageHeader from "../../../shared/components/PageHeader";
@@ -236,7 +237,7 @@ export default function ExaminationsScreen({ rows, user }) {
 
   const shouldFetch = rows === undefined;
 
-  const load = async ({ isRefresh = false } = {}) => {
+  const load = useCallback(async ({ isRefresh = false } = {}) => {
     if (!shouldFetch) return;
     isRefresh ? setRefreshing(true) : setLoading(true);
     setError("");
@@ -248,7 +249,7 @@ export default function ExaminationsScreen({ rows, user }) {
     } finally {
       isRefresh ? setRefreshing(false) : setLoading(false);
     }
-  };
+  }, [shouldFetch]);
 
   useEffect(() => {
     if (rows) {
@@ -257,8 +258,13 @@ export default function ExaminationsScreen({ rows, user }) {
       return;
     }
     load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows]);
+  }, [load, rows]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "examinations") && shouldFetch) {
+      load({ isRefresh: true });
+    }
+  }), [load, shouldFetch]);
 
   const student = useMemo(() => resolveActiveStudent(user), [user]);
 

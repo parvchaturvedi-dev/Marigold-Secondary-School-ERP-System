@@ -22,6 +22,7 @@ import GlassCard from "../../../shared/components/GlassCard";
 import PageHeader from "../../../shared/components/PageHeader";
 import { colors } from "../../../shared/theme/colors";
 import { gradients, glassColors } from "../../../shared/theme/glass";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 
 function formatUploadedAt(value) {
   if (!value) return "Upload date unavailable";
@@ -80,6 +81,10 @@ export default function AcademicCalendarScreen({ user }) {
   useEffect(() => {
     loadCalendar();
   }, [loadCalendar]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "academic-calendar") && !busy) loadCalendar();
+  }), [busy, loadCalendar]);
 
   async function openPdf() {
     if (!calendar?.dataUrl) return;

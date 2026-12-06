@@ -8,6 +8,11 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, ScrollView, Text, View } from "react-native";
 
 import { apiRequest } from "../../../api/apiClient";
+import {
+  matchesRealtimeModule,
+  matchesRealtimeNamespace,
+  onRealtimeEvent,
+} from "../../../notifications/realtime";
 import { useTheme } from "../../../theme/ThemeContext";
 import {
   Banner,
@@ -87,6 +92,15 @@ export default function TimetableEditorScreen({ user }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (
+      matchesRealtimeModule(event, "timetable") ||
+      matchesRealtimeNamespace(event, CLASSES_NAMESPACE)
+    ) {
+      load();
+    }
+  }), [load]);
 
   // Keep the active class picker pointed at a valid column.
   useEffect(() => {

@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import { apiRequest } from "../../../api/apiClient";
 import { useAuth } from "../../../auth/AuthContext";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 import { useTheme } from "../../../theme/ThemeContext";
 import {
   Card,
@@ -113,6 +114,12 @@ export default function TeacherMyClassScreen() {
       active = false;
     };
   }, [assignedClassNames, refreshKey]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "class-info") || matchesRealtimeModule(event, "timetable")) {
+      setRefreshKey((current) => current + 1);
+    }
+  }), []);
 
   const refresh = () => {
     setError("");

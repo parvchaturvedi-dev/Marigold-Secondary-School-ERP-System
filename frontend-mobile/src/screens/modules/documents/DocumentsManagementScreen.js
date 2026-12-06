@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Text, View } from "react-native";
 
 import { apiRequest } from "../../../api/apiClient";
+import { matchesRealtimeNamespace, onRealtimeEvent } from "../../../notifications/realtime";
 import {
   Banner,
   ButtonRow,
@@ -68,6 +69,10 @@ export default function DocumentsManagementScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeNamespace(event, NAMESPACE) && !saving) load();
+  }), [load, saving]);
 
   const persist = useCallback(async (next) => {
     setSaving(true);

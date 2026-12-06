@@ -321,10 +321,24 @@ const Dashboard = ({ session, setActivePage }) => {
     };
 
     loadQueues();
+    const queueEvents = [
+      'mgps-erp-applications-updated',
+      'mgps-erp-leave-requests-updated',
+    ];
+    queueEvents.forEach((eventName) => window.addEventListener(eventName, loadQueues));
     return () => {
       active = false;
+      queueEvents.forEach((eventName) => window.removeEventListener(eventName, loadQueues));
     };
   }, [session?.role, session?.username]);
+
+  useEffect(() => {
+    const refreshAttendance = () =>
+      setAttendanceRefreshKey((key) => key + 1);
+    window.addEventListener('mgps-erp-attendance:updated', refreshAttendance);
+    return () =>
+      window.removeEventListener('mgps-erp-attendance:updated', refreshAttendance);
+  }, []);
 
   const attendanceDate = attendanceOverview?.date || getDateKey();
   useEffect(() => {

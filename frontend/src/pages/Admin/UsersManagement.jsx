@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../../components/common/api';
 import { MASTER_NAMESPACES } from '../../components/common/masterData';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 
 const roleLabels = {
   admin: 'Admin',
@@ -85,9 +86,13 @@ const UsersManagement = ({ session }) => {
       .finally(() => {
         if (isMounted) setIsLoading(false);
       });
+    const unsubscribe = subscribeToRealtimeModules(['auth'], () => {
+      if (isMounted) loadUsers();
+    });
 
     return () => {
       isMounted = false;
+      unsubscribe();
     };
   }, []);
 

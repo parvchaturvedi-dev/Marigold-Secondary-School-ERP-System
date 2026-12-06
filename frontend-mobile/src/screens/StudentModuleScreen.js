@@ -9,6 +9,7 @@ import GlassCard from "../shared/components/GlassCard";
 import { glassColors } from "../shared/theme/glass";
 import { colors } from "../shared/theme/colors";
 import { fetchClassInfo } from "../api/classInfoApi";
+import { matchesRealtimeModule, onRealtimeEvent } from "../notifications/realtime";
 import AttendanceScreen from "./AttendanceScreen";
 import TimetableScreen from "./TimetableScreen";
 import ConnectedModuleScreen from "./ConnectedModuleScreen";
@@ -114,6 +115,12 @@ function MyClass({ student }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "class-info") || matchesRealtimeModule(event, "timetable")) {
+      load({ isRefresh: true });
+    }
+  }), [load]);
 
   const roster = Array.isArray(classInfo?.roster) ? classInfo.roster : [];
   const subjects = Array.isArray(classInfo?.subjects) ? classInfo.subjects : [];

@@ -9,6 +9,22 @@ const SOCKET_ORIGIN = String(API_BASE_URL || "").replace(/\/api\/?$/, "");
 
 let socket = null;
 const listeners = new Set();
+const REALTIME_EVENT_MODULES = {
+  "mgps-academic-calendar-updated": "academic-calendar",
+  "mgps-erp-applications-updated": "applications",
+  "mgps-erp-assignments-updated": "assignments",
+  "mgps-erp-attendance:updated": "attendance",
+  "mgps-erp-auth-updated": "auth",
+  "mgps-erp-class-info-updated": "class-info",
+  "mgps-erp-exam-portal-updated": "exam-portal",
+  "mgps-erp-examinations-updated": "examinations",
+  "mgps-erp-examination-updated": "examinations",
+  "mgps-erp-events-updated": "events",
+  "mgps-erp-leave-requests-updated": "leave-requests",
+  "mgps-erp-meetings-updated": "meetings",
+  "mgps-erp-notifications-updated": "notifications",
+  "mgps-timetable-updated": "timetable",
+};
 
 function notify(payload) {
   listeners.forEach((cb) => {
@@ -33,15 +49,18 @@ export function connectRealtime(token) {
     transports: ["polling", "websocket"],
     auth: { token },
     reconnection: true,
-    reconnectionAttempts: 5,
     reconnectionDelay: 3000,
     timeout: 10000,
   });
 
   socket.on("connect", () => notify({ eventName: "socket:connected" }));
   socket.on("realtime:event", (payload) => notify(payload || { eventName: "realtime:event" }));
-  // Silent — realtime is a nice-to-have; app works fine over pull refresh.
-  socket.on("connect_error", () => {});
+  let lastConnectErrorAt = 0;
+  socket.on("connect_error", (error) => {
+    if (Date.now() - lastConnectErrorAt < 30000) return;
+    lastConnectErrorAt = Date.now();
+    console.warn("Realtime connection failed:", error?.message || error);
+  });
 }
 
 export function disconnectRealtime() {
@@ -63,4 +82,32 @@ export function onRealtimeEvent(callback) {
 
 export function isRealtimeConnected() {
   return Boolean(socket?.connected);
+}
+
+export function matchesRealtimeModule(payload, module) {
+  if (payload?.eventName === "socket:connected") return true;
+  if (payload?.eventName === "mgps-erp-data-updated") {
+    return payload.detail?.module === module;
+  }
+  return REALTIME_EVENT_MODULES[payload?.eventName] === module;
+}
+
+const CLASS_INFO_NAMESPACES = new Set([
+  "admin-class-management-classes",
+  "admin-subjects-class-mapping",
+  "admin-student-management-students",
+  "admin-teacher-management-list",
+]);
+
+export function matchesRealtimeNamespace(payload, namespace) {
+  if (payload?.eventName === "socket:connected") return true;
+  if (payload?.eventName === `mgps-erp-module-state:${namespace}`) return true;
+  return (
+    payload?.eventName === "mgps-erp-class-info-updated" &&
+    CLASS_INFO_NAMESPACES.has(namespace)
+  );
+}
+
+export function isRealtimeDataEvent(payload) {
+  return Boolean(payload?.eventName && payload.eventName !== "socket:connected");
 }

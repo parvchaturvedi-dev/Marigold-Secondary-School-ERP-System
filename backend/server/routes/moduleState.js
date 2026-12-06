@@ -10,6 +10,12 @@ import {
 import { requireRole } from '../middleware/auth.js';
 
 const router = express.Router();
+const CLASS_INFO_NAMESPACES = new Set([
+  'admin-student-management-students',
+  'admin-subjects-class-mapping',
+  'admin-teacher-management-list',
+  'admin-class-management-classes',
+]);
 
 const ensureMongo = (_request, response, next) => {
   if (!isMongoConnected()) {
@@ -63,6 +69,13 @@ router.put('/:namespace', ensureMongo, requireRole('admin', 'clerk'), async (req
     { __moduleStateInvalidation: true },
     roles.map(realtimeRoleRoom)
   );
+  if (CLASS_INFO_NAMESPACES.has(request.params.namespace)) {
+    emitRealtimeEvent(
+      'mgps-erp-class-info-updated',
+      { invalidate: true },
+      ['admin', 'clerk', 'teacher', 'student'].map(realtimeRoleRoom)
+    );
+  }
   response.json({ value: record.value });
 });
 

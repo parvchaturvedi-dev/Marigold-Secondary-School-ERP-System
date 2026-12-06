@@ -2,7 +2,14 @@ import { cloneElement, useCallback, useEffect, useMemo, useRef, useState } from 
 import { Alert, Button, Card, Form, Input, Modal, Progress, Select, Space, Spin } from 'antd';
 import { ArrowLeftOutlined, ArrowRightOutlined, BookOutlined, CheckOutlined, CheckCircleOutlined, ClockCircleOutlined, CloseOutlined, DeleteOutlined, FileTextOutlined, FlagOutlined, HomeOutlined, InfoCircleOutlined, LockOutlined, LogoutOutlined, MailOutlined, MenuOutlined, MoonOutlined, PhoneOutlined, PlusOutlined, SafetyCertificateOutlined, SettingOutlined, SunOutlined, TrophyOutlined, UserOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import { apiRequest, clearStudentAccessToken, setStudentAccessToken } from './api.js';
+import { io } from 'socket.io-client';
+import {
+  API_ORIGIN,
+  apiRequest,
+  clearStudentAccessToken,
+  getStudentAccessToken,
+  setStudentAccessToken,
+} from './api.js';
 import Logo from '../../frontend/src/assets/logo.png';
 
 const formatDate = (value) => (value ? dayjs(value).format('DD MMM YYYY, h:mm A') : 'Not scheduled');
@@ -203,6 +210,10 @@ function StudentPortal() {
   const [profileSaved, setProfileSaved] = useState(false);
   const submitInFlight = useRef(false);
   const finishInFlight = useRef(false);
+  const sessionRef = useRef(session);
+  const pageRef = useRef(page);
+  const examAttemptRef = useRef(examAttempt);
+  const loadExamsRef = useRef(null);
 
   const loadSession = useCallback(async () => {
     setLoading(true);
@@ -244,6 +255,12 @@ function StudentPortal() {
       setError(loadError.message);
     }
   }, []);
+  useEffect(() => {
+    sessionRef.current = session;
+    pageRef.current = page;
+    examAttemptRef.current = examAttempt;
+    loadExamsRef.current = loadExams;
+  }, [examAttempt, loadExams, page, session]);
 
   useEffect(() => { loadSession(); }, [loadSession]);
   useEffect(() => {
@@ -256,6 +273,49 @@ function StudentPortal() {
   useEffect(() => {
     if (session?.student && page === 'home') loadExams();
   }, [loadExams, page, session?.student]);
+
+  useEffect(() => {
+    if (!session?.student || !API_ORIGIN) return undefined;
+    const token = getStudentAccessToken();
+    if (!token) return undefined;
+
+    const socket = io(API_ORIGIN, {
+      auth: { token },
+      transports: ['polling', 'websocket'],
+      reconnection: true,
+      timeout: 10000,
+    });
+    let refreshTimer = null;
+    const refreshExamList = () => {
+      if (
+        pageRef.current !== 'home' ||
+        !sessionRef.current?.student ||
+        examAttemptRef.current
+      ) {
+        return;
+      }
+      if (refreshTimer) window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        refreshTimer = null;
+        loadExamsRef.current();
+      }, 250);
+    };
+
+    socket.on('connect', refreshExamList);
+    socket.on('realtime:event', (payload) => {
+      if (
+        payload?.eventName === 'mgps-erp-scholarship-exams-updated' ||
+        payload?.eventName === 'mgps-erp-scholarship-students-updated'
+      ) {
+        refreshExamList();
+      }
+    });
+
+    return () => {
+      if (refreshTimer) window.clearTimeout(refreshTimer);
+      socket.disconnect();
+    };
+  }, [session?.student?.enrollmentNumber]);
 
   const onSignup = async (values) => {
     setBusy(true);

@@ -10,6 +10,7 @@ import { Alert, BackHandler, Text, View } from "react-native";
 
 import { apiRequest } from "../../../api/apiClient";
 import { useTheme } from "../../../theme/ThemeContext";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 import {
   Banner,
   ButtonRow,
@@ -105,6 +106,20 @@ export default function FinanceScreen({ user }) {
   const [editingPaymentId, setEditingPaymentId] = useState("");
   const [editPayAmount, setEditPayAmount] = useState("");
   const [editPayDate, setEditPayDate] = useState("");
+  const reloadStudents = studentsState.reload;
+  const reloadClasses = classesState.reload;
+  const reloadPreferences = preferencesState.reload;
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (
+      !saving &&
+      (matchesRealtimeModule(event, "fees") || matchesRealtimeModule(event, "finance"))
+    ) {
+      reloadStudents();
+      reloadClasses();
+      reloadPreferences();
+    }
+  }), [reloadClasses, reloadPreferences, reloadStudents, saving]);
 
   // Hardware Back: pop ONE internal drill-down level before falling through to the
   // app-level handler (which goes to the dashboard). Student ledger → class list → all classes.

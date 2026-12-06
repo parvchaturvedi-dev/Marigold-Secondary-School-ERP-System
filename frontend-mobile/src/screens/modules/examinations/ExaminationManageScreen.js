@@ -27,6 +27,7 @@ import * as DocumentPicker from "expo-document-picker";
 import { apiRequest, API_BASE_URL } from "../../../api/apiClient";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTheme } from "../../../theme/ThemeContext";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 import {
   Banner,
   Card,
@@ -201,6 +202,12 @@ export default function ExaminationManageScreen({ user, initialSection = "exam" 
   useEffect(() => {
     loadState();
   }, [loadState]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "examinations") && !saving) {
+      loadState({ isRefresh: true });
+    }
+  }), [loadState, saving]);
 
   const updatedBy = user?.username || user?.displayName || "mobile";
   const actorName = user?.displayName || user?.username || "Admin";

@@ -7,6 +7,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { apiFetch } from '../../components/common/api';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 import { formatNotificationTime, useNotificationsDatabase } from '../../components/common/notificationStore';
 import { getClassLabel, getPortalStudent } from './studentPortalData';
 import PortalStatCard from '../../components/common/PortalStatCard';
@@ -68,9 +69,18 @@ const Dashboard = ({ session, setActivePage }) => {
     };
 
     load();
+    const unsubscribe = subscribeToRealtimeModules(['fees', 'notices'], load);
+    const refreshEvents = [
+      'mgps-erp-attendance:updated',
+      'mgps-erp-assignments-updated',
+      'mgps-erp-meetings-updated',
+    ];
+    refreshEvents.forEach((eventName) => window.addEventListener(eventName, load));
 
     return () => {
       alive = false;
+      unsubscribe();
+      refreshEvents.forEach((eventName) => window.removeEventListener(eventName, load));
     };
   }, [admissionNumber, session?.username, student.className]);
 

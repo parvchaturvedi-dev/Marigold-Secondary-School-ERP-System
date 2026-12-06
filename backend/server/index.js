@@ -42,11 +42,18 @@ import { closePostgres, connectPostgres, getDbStatus, isMongoConnected } from '.
 import { scheduleEventCleanup } from './utils/eventCleanup.js';
 import { requireAuth } from './middleware/auth.js';
 import { maintenanceModeGuard } from './middleware/maintenanceMode.js';
-import { verifyAuthToken } from './utils/authToken.js';
+import { verifyAuthToken, verifyScholarshipStudentToken } from './utils/authToken.js';
 import User from './models/User.js';
+import ScholarshipStudent from './models/ScholarshipStudent.js';
 import { needsPasswordChange } from './utils/passwordPolicy.js';
 import { createCorsOriginPolicy } from './utils/corsPolicy.js';
-import { realtimeRoleRoom, setRealtimeServer, trackRealtimeSocket } from './realtime.js';
+import {
+  realtimeMutationMiddleware,
+  realtimeScholarshipFamilyRoom,
+  realtimeRoleRoom,
+  setRealtimeServer,
+  trackRealtimeSocket,
+} from './realtime.js';
 import {
   createSessionMiddleware,
   isScholarshipStudentSessionPath,
@@ -105,6 +112,7 @@ app.use((request, response, next) => {
 // on save. Note: a single Mongo document still caps at 16MB — large binary
 // documents should ideally live in their own collection.
 app.use(express.json({ limit: '25mb' }));
+app.use('/api', realtimeMutationMiddleware);
 
 const io = new Server(server, {
   cors: {
@@ -135,7 +143,46 @@ io.use(async (socket, next) => {
     : sessionAuth?.username && sessionAuth?.role
       ? sessionAuth
       : null;
-  if (!auth?.username || !auth?.role || !isMongoConnected()) {
+  const scholarshipAuth = rawToken
+    ? verifyScholarshipStudentToken(String(rawToken))
+    : null;
+  if (!isMongoConnected()) {
+    next(new Error('Authentication is required.'));
+    return;
+  }
+
+  if (scholarshipAuth?.familyId && scholarshipAuth.enrollmentNumber) {
+    try {
+      const student = await ScholarshipStudent.findOne({
+        familyId: scholarshipAuth.familyId,
+        enrollmentNumber: scholarshipAuth.enrollmentNumber,
+        isActive: true,
+      })
+        .select('_id')
+        .lean();
+      if (!student) {
+        next(new Error('Authentication is required.'));
+        return;
+      }
+
+      socket.data.auth = {
+        username: `scholarship:${scholarshipAuth.familyId}:${scholarshipAuth.enrollmentNumber}`,
+        role: 'scholarship-student',
+        familyId: scholarshipAuth.familyId,
+      };
+      next();
+      return;
+    } catch (error) {
+      console.error('[realtime:scholarship-auth]', {
+        name: error?.name,
+        code: error?.code,
+      });
+      next(new Error('Authentication is required.'));
+      return;
+    }
+  }
+
+  if (!auth?.username || !auth?.role) {
     next(new Error('Authentication is required.'));
     return;
   }
@@ -163,6 +210,9 @@ io.use(async (socket, next) => {
 io.on('connection', (socket) => {
   trackRealtimeSocket(socket);
   socket.join(realtimeRoleRoom(socket.data.auth.role));
+  if (socket.data.auth.role === 'scholarship-student') {
+    socket.join(realtimeScholarshipFamilyRoom(socket.data.auth.familyId));
+  }
 });
 
 app.get('/api/health', (_request, response) => {

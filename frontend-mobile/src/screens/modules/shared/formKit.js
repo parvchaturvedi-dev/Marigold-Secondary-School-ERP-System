@@ -29,7 +29,10 @@ import { useTheme } from "../../../theme/ThemeContext";
 import { gradients, glassColors } from "../../../shared/theme/glass";
 import { colors } from "../../../shared/theme/colors";
 import { apiRequest } from "../../../api/apiClient";
-import { onRealtimeEvent } from "../../../notifications/realtime";
+import {
+  matchesRealtimeNamespace,
+  onRealtimeEvent,
+} from "../../../notifications/realtime";
 
 export const kitColors = glassColors;
 export const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -566,24 +569,24 @@ export function useModuleState(namespace) {
 
   useEffect(() => {
     reload({ force: false });
-  }, [reload]);
+  }, [namespace, reload]);
 
   // Live-refresh on backend broadcasts, throttled so we don't stampede reloads.
   useEffect(() => {
     let pending = null;
     const unsubscribe = onRealtimeEvent((payload) => {
-      if (payload?.eventName === "socket:connected") return;
+      if (!matchesRealtimeNamespace(payload, namespace)) return;
       if (pending) return;
       pending = setTimeout(() => {
         pending = null;
         reload();
-      }, 2500);
+      }, 250);
     });
     return () => {
       if (pending) clearTimeout(pending);
       unsubscribe();
     };
-  }, [reload]);
+  }, [namespace, reload]);
 
   const persist = useCallback(
     async (nextItems) => {

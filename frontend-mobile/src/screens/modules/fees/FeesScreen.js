@@ -15,6 +15,7 @@ import GlassCard from "../../../shared/components/GlassCard";
 import { glassColors } from "../../../shared/theme/glass";
 import { colors } from "../../../shared/theme/colors";
 import { fetchMyFees } from "../../../api/feesApi";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 
 import FeeSummaryCards from "./components/FeeSummaryCards";
 import InstallmentList from "./components/InstallmentList";
@@ -95,6 +96,10 @@ export default function FeesScreen({ user }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "fees")) load({ isRefresh: true });
+  }), [load]);
 
   useEffect(() => {
     if (!activeAdmission && defaultAdmission) {

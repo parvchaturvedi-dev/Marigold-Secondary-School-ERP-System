@@ -16,6 +16,7 @@ import { Alert, BackHandler, Text, View } from "react-native";
 
 import { apiRequest } from "../../../api/apiClient";
 import { useTheme } from "../../../theme/ThemeContext";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 import {
   Banner,
   ButtonRow,
@@ -296,19 +297,22 @@ function EmployeePayrollScreen({ role }) {
   const [payroll, setPayroll] = useState(null);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    let active = true;
-    apiRequest("/payroll/me")
-      .then((result) => {
-        if (active) setPayroll(result);
-      })
-      .catch((err) => {
-        if (active) setError(err.message || "Could not load your payroll.");
-      });
-    return () => {
-      active = false;
-    };
+  const loadPayroll = useCallback(async () => {
+    try {
+      setPayroll(await apiRequest("/payroll/me"));
+      setError("");
+    } catch (err) {
+      setError(err.message || "Could not load your payroll.");
+    }
   }, []);
+
+  useEffect(() => {
+    loadPayroll();
+  }, [loadPayroll]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "payroll")) loadPayroll();
+  }), [loadPayroll]);
 
   return (
     <ScreenShell title={title}>
@@ -364,6 +368,16 @@ function StaffPayrollScreen() {
   const teacherState = useModuleState(NAMESPACE_BY_TAB.teachers);
   const clerkState = useModuleState(NAMESPACE_BY_TAB.clerks);
   const employeeState = useModuleState(NAMESPACE_BY_TAB.employees);
+  const reloadTeacherState = teacherState.reload;
+  const reloadClerkState = clerkState.reload;
+  const reloadEmployeeState = employeeState.reload;
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (!matchesRealtimeModule(event, "payroll")) return;
+    reloadTeacherState();
+    reloadClerkState();
+    reloadEmployeeState();
+  }), [reloadClerkState, reloadEmployeeState, reloadTeacherState]);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [expandedId, setExpandedId] = useState("");

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Download, IdCard as IdCardIcon, Printer, Search } from 'lucide-react';
 import { apiFetch } from '../../components/common/api';
 import { sortClassNames, useMasterData } from '../../components/common/masterData';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 import {
   IdCardStyles,
   ResponsiveIdCardPair,
@@ -28,11 +29,15 @@ const IdCard = () => {
 
   useEffect(() => {
     let mounted = true;
-    apiFetch('/auth/users')
-      .then((payload) => mounted && setUsers(Array.isArray(payload) ? payload : []))
-      .catch(() => mounted && setUsers([]));
+    const loadUsers = () =>
+      apiFetch('/auth/users')
+        .then((payload) => mounted && setUsers(Array.isArray(payload) ? payload : []))
+        .catch(() => mounted && setUsers([]));
+    loadUsers();
+    const unsubscribe = subscribeToRealtimeModules(['auth'], loadUsers);
     return () => {
       mounted = false;
+      unsubscribe();
     };
   }, []);
 

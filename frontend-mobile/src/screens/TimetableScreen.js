@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import PageHeader from "../components/cards/PageHeader";
 import { useAuth } from "../auth/AuthContext";
+import { matchesRealtimeModule, onRealtimeEvent } from "../notifications/realtime";
 import {
   cellKey,
   createEmptyTimetable,
@@ -34,12 +35,12 @@ export default function TimetableScreen() {
     [draft.classes, selectedClass]
   );
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ refreshDraft = true } = {}) => {
     try {
       const effectivePayload = await fetchEffectiveTimetable(date, selectedClass);
       setEffective(effectivePayload.timetable);
 
-      if (canEdit) {
+      if (canEdit && refreshDraft) {
         const templatePayload = await fetchTimetableTemplates();
         const defaultTemplate = templatePayload.timetables?.find((item) => item.mode === "default");
         if (defaultTemplate) setDraft(defaultTemplate);
@@ -52,6 +53,10 @@ export default function TimetableScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "timetable")) load({ refreshDraft: false });
+  }), [load]);
 
   function updateCell(periodId, className, value) {
     const key = cellKey(periodId, className);

@@ -2,7 +2,7 @@
 // whenever the backend broadcasts a realtime change.
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest } from "../api/apiClient";
-import { onRealtimeEvent } from "../notifications/realtime";
+import { matchesRealtimeModule, onRealtimeEvent } from "../notifications/realtime";
 
 export function useUnreadNotifications() {
   const [count, setCount] = useState(0);
@@ -22,11 +22,19 @@ export function useUnreadNotifications() {
   }, [load]);
 
   useEffect(() => {
+    let timer = null;
     const unsubscribe = onRealtimeEvent((payload) => {
-      if (payload?.eventName === "socket:connected") return;
-      load();
+      if (!matchesRealtimeModule(payload, "notifications")) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        load();
+      }, 250);
     });
-    return unsubscribe;
+    return () => {
+      if (timer) clearTimeout(timer);
+      unsubscribe();
+    };
   }, [load]);
 
   return count;

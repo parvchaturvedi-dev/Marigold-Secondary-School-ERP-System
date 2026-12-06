@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../../components/common/api';
 import DocumentVault from '../../components/common/DocumentVault';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 
 const emptyAdminForm = {
   username: '',
@@ -56,6 +57,7 @@ const AdminManagement = ({ session }) => {
 
   useEffect(() => {
     loadUsers();
+    return subscribeToRealtimeModules(['auth'], loadUsers);
   }, []);
 
   const handleChange = (event) => {

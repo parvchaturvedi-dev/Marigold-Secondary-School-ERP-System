@@ -11,6 +11,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { apiFetch } from '../../components/common/api';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 
 const emptyItemForm = {
   name: '',
@@ -73,6 +74,11 @@ const InventoryManagement = () => {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(
+    () => subscribeToRealtimeModules(['inventory'], loadData),
+    [loadData]
+  );
 
   useEffect(() => {
     if (!className || !itemId || !data?.items?.some((item) => item.id === itemId)) {

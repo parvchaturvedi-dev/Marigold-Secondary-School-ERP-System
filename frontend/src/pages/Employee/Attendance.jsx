@@ -24,6 +24,10 @@ const EmployeeAttendance = () => {
   }, []);
 
   useEffect(() => { loadStatus(); }, [loadStatus]);
+  useEffect(() => {
+    window.addEventListener('mgps-erp-attendance:updated', loadStatus);
+    return () => window.removeEventListener('mgps-erp-attendance:updated', loadStatus);
+  }, [loadStatus]);
 
   const getLocation = () => new Promise((resolve, reject) => {
     if (!navigator.geolocation) {

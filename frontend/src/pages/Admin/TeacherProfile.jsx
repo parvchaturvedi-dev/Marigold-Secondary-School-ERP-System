@@ -15,6 +15,7 @@ import { getStoredSession } from '../../components/common/auth';
 import { useMongoState } from '../../components/common/mongoState';
 import { getSessionTeacherProfile } from '../../components/common/portalProfiles';
 import { API_BASE_URL, getAuthToken } from '../../components/common/api';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 
 const MAX_DOCUMENT_SIZE = 2 * 1024 * 1024;
 
@@ -195,6 +196,11 @@ const TeacherProfile = ({ teacherContext, onBack }) => {
   useEffect(() => {
     refreshDocumentStatuses();
   }, [refreshDocumentStatuses]);
+
+  useEffect(
+    () => subscribeToRealtimeModules(['teacher-documents'], refreshDocumentStatuses),
+    [refreshDocumentStatuses]
+  );
 
   const handleDocumentUpload = async (docName, file) => {
     if (!file) return;

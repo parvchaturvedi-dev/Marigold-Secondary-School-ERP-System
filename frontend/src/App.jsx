@@ -17,7 +17,7 @@ import {
   saveStudentSelection,
 } from './components/common/auth';
 import { apiFetch } from './components/common/api';
-import { useRealtimeBridge } from './components/common/realtime';
+import { subscribeToRealtimeModules, useRealtimeBridge } from './components/common/realtime';
 import { SESSION_UPDATED_EVENT } from './components/common/profileStore';
 import AdminLayout from './layouts/AdminLayout';
 import ClerkLayout from './layouts/ClerkLayout';
@@ -105,9 +105,11 @@ function MaintenancePortal({ role, session, onLogout, onStudentChange }) {
 
     checkMaintenance();
     const interval = window.setInterval(checkMaintenance, 10_000);
+    const unsubscribe = subscribeToRealtimeModules(['maintenance-mode'], checkMaintenance);
     return () => {
       active = false;
       window.clearInterval(interval);
+      unsubscribe();
     };
   }, [restricted, retry]);
 

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '../../components/common/api';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 
 const CLASS_OPTIONS = ['Class 5', 'Class 8', 'Class 10'];
 const EMPTY_FORM = {
@@ -101,7 +102,7 @@ const WebResults = ({ role, session }) => {
 
   useEffect(() => {
     let active = true;
-    apiFetch('/web-results')
+    const load = () => apiFetch('/web-results')
       .then((data) => {
         if (!active) return;
         setResults(data.results);
@@ -120,9 +121,12 @@ const WebResults = ({ role, session }) => {
       .finally(() => {
         if (active) setLoading(false);
       });
+    load();
+    const unsubscribe = subscribeToRealtimeModules(['web-results'], load);
 
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 

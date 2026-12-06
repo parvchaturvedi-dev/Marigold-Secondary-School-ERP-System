@@ -25,10 +25,16 @@ import {
   shouldShowScholarshipExam,
   toStudentPaper,
 } from '../utils/scholarshipExamLogic.js';
-import { emitRealtimeEvent } from '../realtime.js';
+import {
+  emitRealtimeEvent,
+  emitRealtimeInvalidation,
+  realtimeRoleRoom,
+  realtimeScholarshipFamilyRoom,
+} from '../realtime.js';
 
 const router = express.Router();
 const enrollmentPattern = /^MGPS-SCH-\d{2}-\d{6}$/;
+const scholarshipStaffRooms = ['admin', 'clerk'].map(realtimeRoleRoom);
 const signupLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -55,7 +61,33 @@ const ensureMongo = (_request, response, next) => {
 const clean = (value) => String(value || '').trim();
 const normalizeEnrollment = (value) => clean(value).toUpperCase();
 const isValidObjectId = (value) => mongoose.isValidObjectId(value);
-const examUpdated = () => emitRealtimeEvent('mgps-erp-scholarship-exams-updated');
+const examUpdated = () =>
+  emitRealtimeInvalidation('mgps-erp-scholarship-exams-updated', [
+    'admin',
+    'clerk',
+    'scholarship-student',
+  ]);
+const studentsUpdated = (familyId) =>
+  emitRealtimeEvent(
+    'mgps-erp-scholarship-students-updated',
+    { invalidate: true },
+    [
+      ...scholarshipStaffRooms,
+      ...(familyId ? [realtimeScholarshipFamilyRoom(familyId)] : []),
+    ]
+  );
+const studentExamUpdated = (familyId) =>
+  emitRealtimeEvent(
+    'mgps-erp-scholarship-exams-updated',
+    { invalidate: true },
+    [...scholarshipStaffRooms, realtimeScholarshipFamilyRoom(familyId)]
+  );
+const attemptsUpdated = () =>
+  emitRealtimeEvent(
+    'mgps-erp-scholarship-attempts-updated',
+    { invalidate: true },
+    scholarshipStaffRooms
+  );
 const safeStudent = (student) => ({
   id: student._id.toString(),
   enrollmentNumber: student.enrollmentNumber,
@@ -164,6 +196,7 @@ const submitAttempt = async (attempt, exam, submittedAt = new Date()) => {
     }
   });
   await attempt.save();
+  attemptsUpdated();
   return attempt;
 };
 
@@ -267,6 +300,7 @@ router.post('/students/signup', signupLimiter, async (request, response) => {
         enrollmentNumber,
         passwordHash,
       });
+      studentsUpdated(familyId);
       const studentAuth = { familyId, enrollmentNumber };
       saveScholarshipStudentSession(
         request,
@@ -468,6 +502,7 @@ router.put('/students/profile', requireScholarshipStudent, async (request, respo
     response.status(404).json({ message: 'Student account is no longer active.' });
     return;
   }
+  studentsUpdated(familyId);
   response.json({ student: safeStudent(student) });
 });
 
@@ -503,6 +538,7 @@ router.post('/students/siblings', requireScholarshipStudent, async (request, res
         mobile: primary.mobile,
         passwordHash: primary.passwordHash,
       });
+      studentsUpdated(primary.familyId);
       response.status(201).json({ student: safeStudent(sibling) });
       return;
     } catch (error) {
@@ -599,6 +635,7 @@ router.post('/students/exams/:examId/enroll', requireScholarshipStudent, async (
       },
       { new: true, upsert: true, setDefaultsOnInsert: true }
     );
+    studentExamUpdated(student.familyId);
     response.status(201).json({
       enrolled: true,
       enrolledAt: enrollment.enrolledAt.toISOString(),
@@ -793,6 +830,7 @@ router.post('/students/exams/:examId/start', requireScholarshipStudent, async (r
     }
     throw error;
   }
+  attemptsUpdated();
   response.status(201).json({ attemptId: attempt._id.toString() });
 });
 
@@ -1301,6 +1339,7 @@ router.patch('/admin/students/:studentId', async (request, response) => {
     familyId: student.familyId,
     isActive: true,
   }).sort({ enrollmentNumber: 1 }).lean();
+  studentsUpdated(student.familyId);
   response.json({ students: familyStudents.map(safeStudent) });
 });
 
@@ -1327,6 +1366,7 @@ router.delete('/admin/students/:studentId', async (request, response) => {
   }
   student.isActive = false;
   await student.save();
+  studentsUpdated(student.familyId);
   examUpdated();
   response.status(204).end();
 });

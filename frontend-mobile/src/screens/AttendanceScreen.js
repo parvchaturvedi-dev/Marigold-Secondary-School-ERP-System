@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -16,6 +16,7 @@ import * as Location from "expo-location";
 
 import PageHeader from "../components/cards/PageHeader";
 import { useAuth } from "../auth/AuthContext";
+import { matchesRealtimeModule, onRealtimeEvent } from "../notifications/realtime";
 import { getDeviceIdentity } from "../api/deviceIdentity";
 import { apiRequest } from "../api/apiClient";
 import {
@@ -145,6 +146,7 @@ export default function AttendanceScreen({ role, onBack }) {
   const [saving, setSaving] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [overrideToken, setOverrideToken] = useState("");
+  const settingsDraftBaseline = useRef(null);
 
   const isAdmin = role === "admin";
   const isClerk = role === "clerk";
@@ -229,7 +231,10 @@ export default function AttendanceScreen({ role, onBack }) {
     setLogs(data.logs);
     setDraft(data.draft);
     if (data.classOptions) setClassOptions(data.classOptions);
-    if (data.settingsDraft) setSettingsDraft(data.settingsDraft);
+    if (data.settingsDraft) {
+      settingsDraftBaseline.current = data.settingsDraft;
+      setSettingsDraft(data.settingsDraft);
+    }
     if (data.defaultClass) setSelectedClass(data.defaultClass);
   }, []);
 
@@ -310,6 +315,48 @@ export default function AttendanceScreen({ role, onBack }) {
       active = false;
     };
   }, [fetchClockStatus, isSelfClockRole]);
+
+  useEffect(() => {
+    let timer = null;
+    const unsubscribe = onRealtimeEvent((event) => {
+      if (!matchesRealtimeModule(event, "attendance") || saving) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        timer = null;
+        try {
+          const data = await fetchAttendanceData();
+          setOverview(data.overview);
+          setLogs(data.logs);
+          setDraft((current) => ({ ...data.draft, ...current }));
+          if (data.classOptions) setClassOptions(data.classOptions);
+          if (data.defaultClass) {
+            setSelectedClass((current) => current || data.defaultClass);
+          }
+          if (data.settingsDraft) {
+            setSettingsDraft((current) => {
+              const isDirty =
+                settingsDraftBaseline.current &&
+                JSON.stringify(current) !== JSON.stringify(settingsDraftBaseline.current);
+              settingsDraftBaseline.current = data.settingsDraft;
+              return isDirty ? current : data.settingsDraft;
+            });
+          }
+          if (isSelfClockRole) {
+            const status = await fetchClockStatus();
+            setClockStatus(status || null);
+            setClockStatusError("");
+          }
+        } catch (error) {
+          console.warn("Realtime attendance refresh failed:", error?.message || error);
+        }
+      }, 250);
+    });
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [fetchAttendanceData, fetchClockStatus, isSelfClockRole, saving]);
 
   const settings = overview?.settings || {};
   const className = isTeacher ? teacherClass : selectedClass;

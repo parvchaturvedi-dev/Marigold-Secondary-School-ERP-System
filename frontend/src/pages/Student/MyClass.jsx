@@ -13,6 +13,20 @@ const MyClass = ({ session }) => {
   const [classInfo, setClassInfo] = useState(null);
   const [classInfoLoading, setClassInfoLoading] = useState(true);
   const [classInfoError, setClassInfoError] = useState(null);
+  const [classInfoRefreshKey, setClassInfoRefreshKey] = useState(0);
+  const [timetableRefreshKey, setTimetableRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const refresh = () => setClassInfoRefreshKey((key) => key + 1);
+    window.addEventListener('mgps-erp-class-info-updated', refresh);
+    return () => window.removeEventListener('mgps-erp-class-info-updated', refresh);
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => setTimetableRefreshKey((key) => key + 1);
+    window.addEventListener('mgps-timetable-updated', refresh);
+    return () => window.removeEventListener('mgps-timetable-updated', refresh);
+  }, []);
 
   const roster = classInfo?.roster || [];
   const subjects = classInfo?.subjects || [];
@@ -32,7 +46,7 @@ const MyClass = ({ session }) => {
     return () => {
       active = false;
     };
-  }, [student.className]);
+  }, [student.className, timetableRefreshKey]);
 
   useEffect(() => {
     let active = true;
@@ -55,7 +69,7 @@ const MyClass = ({ session }) => {
     return () => {
       active = false;
     };
-  }, [student.className]);
+  }, [classInfoRefreshKey, student.className]);
 
   return (
     <div className="space-y-6 pb-8 select-none font-sans text-slate-900 animate-fadeIn">

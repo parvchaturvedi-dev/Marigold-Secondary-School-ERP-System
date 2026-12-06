@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useMongoState } from '../../components/common/mongoState';
 import { API_BASE_URL, getAuthToken } from '../../components/common/api';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 import { fetchAttendanceLogs } from '../../components/common/attendanceStore';
 import { DEFAULT_CLASS_NAMES, sortClassNames } from '../../components/common/masterData';
 import {
@@ -375,6 +376,11 @@ const StudentProfile = ({ studentContext, onBack }) => {
   useEffect(() => {
     refreshDocumentStatuses();
   }, [refreshDocumentStatuses]);
+
+  useEffect(
+    () => subscribeToRealtimeModules(['student-documents'], refreshDocumentStatuses),
+    [refreshDocumentStatuses]
+  );
 
   useEffect(() => {
     let isActive = true;

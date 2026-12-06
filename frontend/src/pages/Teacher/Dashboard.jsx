@@ -32,6 +32,29 @@ const Dashboard = ({ session, setActivePage }) => {
 
   const { notifications, error: notificationsError } = useNotificationsDatabase(session);
   const notices = notifications.slice(0, 2);
+  const [summaryRefreshKey, setSummaryRefreshKey] = useState(0);
+  const [timetableRefreshKey, setTimetableRefreshKey] = useState(0);
+  const [meetingRefreshKey, setMeetingRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const refreshSummary = () => setSummaryRefreshKey((key) => key + 1);
+    const refreshTimetable = () => setTimetableRefreshKey((key) => key + 1);
+    const refreshMeeting = () => setMeetingRefreshKey((key) => key + 1);
+    const summaryEvents = [
+      'mgps-erp-attendance:updated',
+      'mgps-erp-assignments-updated',
+      'mgps-erp-examination-updated',
+      'mgps-erp-events-updated',
+    ];
+    summaryEvents.forEach((eventName) => window.addEventListener(eventName, refreshSummary));
+    window.addEventListener('mgps-timetable-updated', refreshTimetable);
+    window.addEventListener('mgps-erp-meetings-updated', refreshMeeting);
+    return () => {
+      summaryEvents.forEach((eventName) => window.removeEventListener(eventName, refreshSummary));
+      window.removeEventListener('mgps-timetable-updated', refreshTimetable);
+      window.removeEventListener('mgps-erp-meetings-updated', refreshMeeting);
+    };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -55,7 +78,7 @@ const Dashboard = ({ session, setActivePage }) => {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [summaryRefreshKey]);
 
   useEffect(() => {
     let alive = true;
@@ -106,7 +129,7 @@ const Dashboard = ({ session, setActivePage }) => {
     return () => {
       alive = false;
     };
-  }, [session?.allottedClasses, profile.classTeacherFor]);
+  }, [profile.classTeacherFor, session?.allottedClasses, timetableRefreshKey]);
 
   useEffect(() => {
     let alive = true;
@@ -140,7 +163,7 @@ const Dashboard = ({ session, setActivePage }) => {
     return () => {
       alive = false;
     };
-  }, [session?.username, session?.allottedClasses]);
+  }, [meetingRefreshKey, session?.allottedClasses, session?.username]);
 
   const stats = summary?.stats || [];
   const statIcons = { Classes: GraduationCap, Assignments: ClipboardList, Notices: Search };

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Settings as SettingsIcon, ShieldAlert, KeyRound, Eye, EyeOff, ToggleLeft, ToggleRight, BellRing, Sliders, AlertTriangle, Trash2, X, Loader2 } from 'lucide-react';
 import { apiFetch } from '../../services/api';
 import CloudSessionManager from '../../components/common/CloudSessionManager';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 
 const Settings = ({ onLogout } = {}) => {
   // Password Fields State Manager
@@ -25,7 +26,7 @@ const Settings = ({ onLogout } = {}) => {
 
   React.useEffect(() => {
     let active = true;
-    apiFetch('/maintenance-mode')
+    const loadMaintenanceMode = () => apiFetch('/maintenance-mode')
       .then((result) => {
         if (active) setMaintenanceMode(result.enabled === true);
       })
@@ -35,9 +36,12 @@ const Settings = ({ onLogout } = {}) => {
       .finally(() => {
         if (active) setMaintenanceLoading(false);
       });
+    loadMaintenanceMode();
+    const unsubscribe = subscribeToRealtimeModules(['maintenance-mode'], loadMaintenanceMode);
 
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 

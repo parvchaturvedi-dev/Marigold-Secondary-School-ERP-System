@@ -1,6 +1,11 @@
 const configuredBase = String(import.meta.env.VITE_API_BASE_URL || '/api').trim().replace(/\/+$/, '');
 const API_BASE = configuredBase.endsWith('/api') ? configuredBase : `${configuredBase}/api`;
+export const API_ORIGIN = API_BASE.startsWith('http')
+  ? API_BASE.replace(/\/api\/?$/, '')
+  : (typeof window !== 'undefined' ? window.location.origin : '');
 const STUDENT_TOKEN_KEY = 'mgps_scholarship_student_token';
+
+export const getStudentAccessToken = () => sessionStorage.getItem(STUDENT_TOKEN_KEY);
 
 export const setStudentAccessToken = (token) => {
   if (!token) throw new Error('The exam sign-in did not return an access token.');

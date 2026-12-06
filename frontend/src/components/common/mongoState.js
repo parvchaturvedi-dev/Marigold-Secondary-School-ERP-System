@@ -124,12 +124,24 @@ export const useMongoState = (namespace, initialValue) => {
       setValue(event.detail);
     };
 
+    const handleRealtimeReconnect = () => {
+      const cacheKey = getCacheKey(namespace);
+      if (cacheKey) {
+        bumpCacheVersion(cacheKey);
+        stateCache.delete(cacheKey);
+        pendingLoads.delete(cacheKey);
+      }
+      loadValue();
+    };
+
     loadValue();
     window.addEventListener(moduleStateEventName(namespace), handleNamespaceUpdate);
+    window.addEventListener('mgps-erp-reconnected', handleRealtimeReconnect);
 
     return () => {
       isMounted = false;
       window.removeEventListener(moduleStateEventName(namespace), handleNamespaceUpdate);
+      window.removeEventListener('mgps-erp-reconnected', handleRealtimeReconnect);
     };
   }, [namespace]);
 

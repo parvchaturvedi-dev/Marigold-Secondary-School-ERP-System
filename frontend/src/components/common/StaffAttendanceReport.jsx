@@ -367,8 +367,15 @@ const StaffReportView = ({ staff, onBack }) => {
   const [range, setRange] = useState({ from: '', to: todayKey() });
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const isTeacher = String(staff.role).toLowerCase().includes('teacher');
+
+  useEffect(() => {
+    const refresh = () => setRefreshKey((key) => key + 1);
+    window.addEventListener('mgps-erp-attendance:updated', refresh);
+    return () => window.removeEventListener('mgps-erp-attendance:updated', refresh);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -388,7 +395,7 @@ const StaffReportView = ({ staff, onBack }) => {
     return () => {
       active = false;
     };
-  }, [staff.entityId]);
+  }, [refreshKey, staff.attendanceEntityId, staff.entityId]);
 
   const report = state.report;
   const displayName = report?.displayName || staff.displayName;

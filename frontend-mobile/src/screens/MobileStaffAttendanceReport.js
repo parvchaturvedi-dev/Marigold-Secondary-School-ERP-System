@@ -22,6 +22,7 @@ import * as Sharing from "expo-sharing";
 
 import { apiRequest } from "../api/apiClient";
 import { useTheme } from "../theme/ThemeContext";
+import { matchesRealtimeModule, onRealtimeEvent } from "../notifications/realtime";
 import {
   Banner,
   Card,
@@ -264,6 +265,29 @@ function StaffReportView({ staff, onBack }) {
       });
     return () => {
       active = false;
+    };
+  }, [staff.entityId]);
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = onRealtimeEvent((event) => {
+      if (!matchesRealtimeModule(event, "attendance")) return;
+      apiRequest(reportEndpoint({ entityId: staff.entityId }))
+        .then((report) => {
+          if (active) setState((current) => ({ ...current, error: "", report }));
+        })
+        .catch((error) => {
+          if (active) {
+            setState((current) => ({
+              ...current,
+              error: error.message || "Could not refresh the report.",
+            }));
+          }
+        });
+    });
+    return () => {
+      active = false;
+      unsubscribe();
     };
   }, [staff.entityId]);
 

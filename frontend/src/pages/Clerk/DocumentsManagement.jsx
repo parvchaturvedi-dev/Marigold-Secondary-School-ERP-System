@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useMongoState } from '../../components/common/mongoState';
 import { API_BASE_URL, getAuthToken } from '../../components/common/api';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 
 // ---------------------------------------------------------------------------
 // Backend document API. Mirrors the studentDocumentsApi helper in
@@ -161,7 +162,11 @@ const DocumentPanel = ({ scope, id, name, subtitle, requiredDocs, onBack }) => {
 
   useEffect(() => {
     refetch();
-  }, [refetch]);
+    return subscribeToRealtimeModules(
+      [scope === 'student' ? 'student-documents' : 'teacher-documents'],
+      refetch
+    );
+  }, [refetch, scope]);
 
   // Merge the required-label list with whatever the backend returned so every
   // required doc shows a row even when nothing has been uploaded, and any extra

@@ -10,6 +10,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { apiFetch } from '../../components/common/api';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 import { getClassLabel, getPortalStudent } from './studentPortalData';
 
 const formatCurrency = (amount = 0) =>
@@ -59,9 +60,11 @@ const Fees = ({ session }) => {
     };
 
     load();
+    const unsubscribe = subscribeToRealtimeModules(['fees'], load);
 
     return () => {
       alive = false;
+      unsubscribe();
     };
   }, [admissionNumber]);
 

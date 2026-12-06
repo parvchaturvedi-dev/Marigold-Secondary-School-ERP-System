@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AppState } from "react-native";
 import { fetchDashboardSummary } from "../api/dashboardApi";
+import { isRealtimeDataEvent, onRealtimeEvent } from "../notifications/realtime";
 
 export function useDashboardSummary() {
   const [summary, setSummary] = useState(null);
@@ -10,10 +11,15 @@ export function useDashboardSummary() {
   useEffect(() => {
     let mounted = true;
     let requestInFlight = false;
+    let refreshRequested = false;
     let timer = null;
+    let refreshTimer = null;
 
     async function loadSummary() {
-      if (requestInFlight) return;
+      if (requestInFlight) {
+        refreshRequested = true;
+        return;
+      }
       requestInFlight = true;
       try {
         const data = await fetchDashboardSummary();
@@ -24,8 +30,12 @@ export function useDashboardSummary() {
         if (!mounted) return;
         setError(err?.message || "Dashboard data could not be loaded.");
       } finally {
-        if (mounted) setLoading(false);
         requestInFlight = false;
+        if (mounted) setLoading(false);
+        if (mounted && refreshRequested) {
+          refreshRequested = false;
+          loadSummary();
+        }
       }
     }
 
@@ -39,6 +49,14 @@ export function useDashboardSummary() {
     };
 
     loadSummary();
+    const unsubscribe = onRealtimeEvent((payload) => {
+      if (!isRealtimeDataEvent(payload) || AppState.currentState !== "active") return;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        loadSummary();
+      }, 250);
+    });
     if (AppState.currentState === "active") startPolling();
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "active") {
@@ -52,6 +70,8 @@ export function useDashboardSummary() {
     return () => {
       mounted = false;
       stopPolling();
+      if (refreshTimer) clearTimeout(refreshTimer);
+      unsubscribe();
       subscription.remove();
     };
   }, []);

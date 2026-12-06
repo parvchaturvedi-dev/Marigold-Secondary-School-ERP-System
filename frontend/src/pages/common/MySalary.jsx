@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../../components/common/api';
 import { formatCurrency } from '../../components/common/payrollData';
+import { subscribeToRealtimeModules } from '../../components/common/realtime';
 
 const emptyTotals = { due: 0, paid: 0, pending: 0 };
 
@@ -54,9 +55,11 @@ const MySalary = ({ session }) => {
     };
 
     load();
+    const unsubscribe = subscribeToRealtimeModules(['payroll'], load);
 
     return () => {
       alive = false;
+      unsubscribe();
     };
   }, [session?.username]);
 

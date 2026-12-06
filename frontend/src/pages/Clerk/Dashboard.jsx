@@ -79,9 +79,15 @@ const Dashboard = ({ session, setActivePage }) => {
     };
 
     load();
+    const queueEvents = [
+      'mgps-erp-applications-updated',
+      'mgps-erp-leave-requests-updated',
+    ];
+    queueEvents.forEach((eventName) => window.addEventListener(eventName, load));
 
     return () => {
       alive = false;
+      queueEvents.forEach((eventName) => window.removeEventListener(eventName, load));
     };
   }, [session?.role, session?.username]);
 

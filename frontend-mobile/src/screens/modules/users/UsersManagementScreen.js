@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 
 import { apiRequest } from "../../../api/apiClient";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 import { useTheme } from "../../../theme/ThemeContext";
 import {
   Banner,
@@ -64,6 +65,10 @@ export default function UsersManagementScreen() {
     }
     load();
   }, [load]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "auth")) load();
+  }), [load]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

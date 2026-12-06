@@ -15,7 +15,11 @@ import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system";
 
 import { useAuth } from "../auth/AuthContext";
-import { onRealtimeEvent } from "../notifications/realtime";
+import {
+  matchesRealtimeModule,
+  matchesRealtimeNamespace,
+  onRealtimeEvent,
+} from "../notifications/realtime";
 import PageHeader from "../components/cards/PageHeader";
 import AuroraBackground from "../shared/components/AuroraBackground";
 import GlassCard from "../shared/components/GlassCard";
@@ -322,8 +326,8 @@ export default function ConnectedModuleScreen() {
     [rows]
   );
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     setError("");
     try {
       const data = await fetchModuleData(selectedModule, user);
@@ -333,7 +337,7 @@ export default function ConnectedModuleScreen() {
     } catch (loadError) {
       setError(loadError.message);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [selectedModule, user]);
 
@@ -343,11 +347,25 @@ export default function ConnectedModuleScreen() {
   }, [load, title, user]);
 
   useEffect(() => {
-    if (title !== "Notifications") return undefined;
-    return onRealtimeEvent((event) => {
-      if (event?.eventName === "mgps-erp-notifications-updated") load();
+    let timer = null;
+    const unsubscribe = onRealtimeEvent((event) => {
+      const endpointModule = config?.endpoint?.split("/").filter(Boolean)[0];
+      if (
+        (config?.namespace && matchesRealtimeNamespace(event, config.namespace)) ||
+        (endpointModule && matchesRealtimeModule(event, endpointModule))
+      ) {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = null;
+          load({ silent: true });
+        }, 250);
+      }
     });
-  }, [load, title]);
+    return () => {
+      if (timer) clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [config?.endpoint, config?.namespace, load]);
 
   async function handleMarkRead() {
     if (!unreadIds.length) return;

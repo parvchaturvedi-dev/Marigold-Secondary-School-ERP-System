@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { apiFetch } from './api';
+import { subscribeToRealtimeModules } from './realtime';
 
 const ITERATIONS = 210000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -143,6 +144,7 @@ const DocumentVault = ({ title = 'Documents Vault', subtitle = 'Private encrypte
 
   useEffect(() => {
     loadVault();
+    return subscribeToRealtimeModules(['vault'], loadVault);
   }, []);
 
   const counts = usage?.counts || {};

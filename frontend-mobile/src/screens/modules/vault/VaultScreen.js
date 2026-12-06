@@ -33,6 +33,7 @@ import {
 } from "../shared/formKit";
 import { apiRequest } from "../../../api/apiClient";
 import { useTheme } from "../../../theme/ThemeContext";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 
 // ---- Crypto constants (must match web) ------------------------------------
 const ITERATIONS = 210000;
@@ -178,6 +179,10 @@ export default function VaultScreen() {
   useEffect(() => {
     loadVault();
   }, [loadVault]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "vault") && !saving) loadVault();
+  }), [loadVault, saving]);
 
   const counts = useMemo(
     () => ({

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Text, View } from "react-native";
 
 import { apiRequest } from "../../../api/apiClient";
+import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 import { useTheme } from "../../../theme/ThemeContext";
 import {
   Banner,
@@ -56,6 +57,10 @@ export default function AdminManagementScreen({ user }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => onRealtimeEvent((event) => {
+    if (matchesRealtimeModule(event, "auth") && !saving) load();
+  }), [load, saving]);
 
   const admins = users.filter((u) => u.role === "admin");
   const updateForm = (field, value) => setForm((c) => ({ ...c, [field]: value }));

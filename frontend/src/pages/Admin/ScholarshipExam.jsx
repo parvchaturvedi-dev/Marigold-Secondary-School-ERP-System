@@ -91,6 +91,7 @@ function ScholarshipExam() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
+  const [realtimeRevision, setRealtimeRevision] = useState(0);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -110,6 +111,22 @@ function ScholarshipExam() {
 
   useEffect(() => { loadOverview(); }, [loadOverview]);
 
+  useEffect(() => {
+    const refresh = () => {
+      loadOverview();
+      setRealtimeRevision((revision) => revision + 1);
+    };
+    const eventNames = [
+      'mgps-erp-scholarship-exams-updated',
+      'mgps-erp-scholarship-students-updated',
+      'mgps-erp-scholarship-attempts-updated',
+    ];
+    eventNames.forEach((eventName) => window.addEventListener(eventName, refresh));
+    return () => {
+      eventNames.forEach((eventName) => window.removeEventListener(eventName, refresh));
+    };
+  }, [loadOverview]);
+
   const loadStudents = useCallback(async () => {
     try {
       const params = new URLSearchParams();
@@ -124,7 +141,7 @@ function ScholarshipExam() {
 
   useEffect(() => {
     if (activeTab === 'signups') loadStudents();
-  }, [activeTab, loadStudents]);
+  }, [activeTab, loadStudents, realtimeRevision]);
 
   const selectedExam = useMemo(
     () => overview.exams.find((item) => item.id === selectedExamId) || null,
@@ -140,7 +157,7 @@ function ScholarshipExam() {
       .then((data) => { if (active) setResultRows(data.students); })
       .catch((loadError) => { if (active) setError(loadError.message); });
     return () => { active = false; };
-  }, [activeTab, selectedClass, selectedExamId]);
+  }, [activeTab, realtimeRevision, selectedClass, selectedExamId]);
 
   useEffect(() => {
     if (activeTab !== 'exam-enrollments' || !selectedExamId || !selectedClass) return;
@@ -149,7 +166,7 @@ function ScholarshipExam() {
       .then((data) => { if (active) setExamEnrollments(data.enrollments); })
       .catch((loadError) => { if (active) setError(loadError.message); });
     return () => { active = false; };
-  }, [activeTab, selectedClass, selectedExamId]);
+  }, [activeTab, realtimeRevision, selectedClass, selectedExamId]);
 
   useEffect(() => {
     if (activeTab !== 'attempts' || !selectedExamId || !selectedClass) return;
@@ -158,7 +175,7 @@ function ScholarshipExam() {
       .then((data) => { if (active) setExamAttempts(data.attempts); })
       .catch((loadError) => { if (active) setError(loadError.message); });
     return () => { active = false; };
-  }, [activeTab, selectedClass, selectedExamId]);
+  }, [activeTab, realtimeRevision, selectedClass, selectedExamId]);
 
   useEffect(() => {
     if (activeTab === 'paper' && selectedExam) {
