@@ -71,12 +71,17 @@ export const verifyAuthToken = (token = '') => {
   return decoded;
 };
 
-export const createScholarshipStudentToken = ({ familyId, enrollmentNumber = '' }) => {
+export const createScholarshipStudentToken = ({
+  familyId,
+  enrollmentNumber = '',
+  passwordVersion = 0,
+}) => {
   const now = Date.now();
   return createSignedToken({
     typ: 'scholarship_student',
     familyId: String(familyId),
     enrollmentNumber: String(enrollmentNumber),
+    passwordVersion,
     iat: now,
     exp: now + SCHOLARSHIP_TOKEN_TTL_MS,
   });
@@ -84,13 +89,16 @@ export const createScholarshipStudentToken = ({ familyId, enrollmentNumber = '' 
 
 export const verifyScholarshipStudentToken = (token = '') => {
   const decoded = verifySignedToken(token);
+  const passwordVersion = decoded?.passwordVersion ?? 0;
   if (
     decoded?.typ !== 'scholarship_student' ||
     !decoded.familyId ||
     typeof decoded.enrollmentNumber !== 'string' ||
+    !Number.isSafeInteger(passwordVersion) ||
+    passwordVersion < 0 ||
     Number(decoded.exp) < Date.now()
   ) {
     return null;
   }
-  return decoded;
+  return { ...decoded, passwordVersion };
 };

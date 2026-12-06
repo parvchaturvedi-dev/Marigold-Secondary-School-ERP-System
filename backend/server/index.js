@@ -158,9 +158,9 @@ io.use(async (socket, next) => {
         enrollmentNumber: scholarshipAuth.enrollmentNumber,
         isActive: true,
       })
-        .select('_id')
+        .select('_id passwordVersion')
         .lean();
-      if (!student) {
+      if (!student || (student.passwordVersion ?? 0) !== scholarshipAuth.passwordVersion) {
         next(new Error('Authentication is required.'));
         return;
       }

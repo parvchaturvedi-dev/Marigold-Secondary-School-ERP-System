@@ -7,6 +7,7 @@ import ScholarshipExamAttempt from '../models/ScholarshipExamAttempt.js';
 import ScholarshipExamEnrollment from '../models/ScholarshipExamEnrollment.js';
 import ScholarshipExamClass from '../models/ScholarshipExamClass.js';
 import ScholarshipStudent from '../models/ScholarshipStudent.js';
+import ScholarshipPasswordConfig from '../models/ScholarshipPasswordConfig.js';
 import { isMongoConnected } from '../db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import {
@@ -34,6 +35,9 @@ import {
 
 const router = express.Router();
 const enrollmentPattern = /^MGPS-SCH-\d{2}-\d{6}$/;
+const resetPasswordConfigId = 'student-reset-password';
+const validPasswordHash = (value) =>
+  typeof value === 'string' && /^[a-f\d]{32}:[a-f\d]{128}$/i.test(value);
 const scholarshipStaffRooms = ['admin', 'clerk'].map(realtimeRoleRoom);
 const signupLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -136,6 +140,13 @@ const asPublicExam = (exam, className) => {
 
 const familyStudents = (familyId) =>
   ScholarshipStudent.find({ familyId, isActive: true }).sort({ enrollmentNumber: 1 }).lean();
+const passwordVersion = (value) =>
+  value === undefined ? 0 : Number.isSafeInteger(value) && value >= 0 ? value : null;
+const hasCurrentPasswordVersion = (auth, student) => {
+  const authVersion = passwordVersion(auth?.passwordVersion);
+  const studentVersion = passwordVersion(student?.passwordVersion);
+  return authVersion !== null && studentVersion !== null && authVersion === studentVersion;
+};
 
 const scholarshipStudentAuth = (request) => {
   const authorization = request.get('authorization') || '';
@@ -169,6 +180,11 @@ const requireScholarshipStudent = async (request, response, next) => {
     if (!student) {
       delete request.session.scholarshipStudent;
       response.status(401).json({ message: 'Your exam account is not active.' });
+      return;
+    }
+    if (!hasCurrentPasswordVersion(auth, student)) {
+      delete request.session.scholarshipStudent;
+      response.status(401).json({ message: 'Your password was reset. Sign in again with the new password.' });
       return;
     }
     request.scholarshipStudent = student;
@@ -301,7 +317,11 @@ router.post('/students/signup', signupLimiter, async (request, response) => {
         passwordHash,
       });
       studentsUpdated(familyId);
-      const studentAuth = { familyId, enrollmentNumber };
+      const studentAuth = {
+        familyId,
+        enrollmentNumber,
+        passwordVersion: passwordVersion(student.passwordVersion) ?? 0,
+      };
       saveScholarshipStudentSession(
         request,
         response,
@@ -381,6 +401,7 @@ router.post('/students/login', loginLimiter, async (request, response) => {
   const studentAuth = {
     familyId,
     enrollmentNumber: selected?.enrollmentNumber || '',
+    passwordVersion: passwordVersion(selected?.passwordVersion ?? members[0]?.passwordVersion) ?? 0,
   };
   saveScholarshipStudentSession(
     request,
@@ -408,6 +429,15 @@ router.get('/students/session', async (request, response) => {
     response.json({ authenticated: false });
     return;
   }
+  const authVersion = passwordVersion(auth.passwordVersion);
+  if (
+    authVersion === null ||
+    members.some((member) => passwordVersion(member.passwordVersion) !== authVersion)
+  ) {
+    delete request.session.scholarshipStudent;
+    response.json({ authenticated: false });
+    return;
+  }
   response.json({
     authenticated: true,
     student: selected ? safeStudent(selected) : null,
@@ -416,6 +446,7 @@ router.get('/students/session', async (request, response) => {
     token: createScholarshipStudentToken({
       familyId: auth.familyId,
       enrollmentNumber: selected?.enrollmentNumber || '',
+      passwordVersion: authVersion,
     }),
   });
 });
@@ -433,13 +464,22 @@ router.post('/students/select', async (request, response) => {
     response.status(404).json({ message: 'Student account not found in this family.' });
     return;
   }
+  if (!hasCurrentPasswordVersion(auth, student)) {
+    delete request.session.scholarshipStudent;
+    response.status(401).json({ message: 'Your password was reset. Sign in again with the new password.' });
+    return;
+  }
   saveScholarshipStudentSession(
     request,
     response,
-    { familyId, enrollmentNumber },
+    { familyId, enrollmentNumber, passwordVersion: passwordVersion(student.passwordVersion) ?? 0 },
     {
       student: safeStudent(student),
-      token: createScholarshipStudentToken({ familyId, enrollmentNumber }),
+      token: createScholarshipStudentToken({
+        familyId,
+        enrollmentNumber,
+        passwordVersion: passwordVersion(student.passwordVersion) ?? 0,
+      }),
     }
   );
 });
@@ -537,6 +577,7 @@ router.post('/students/siblings', requireScholarshipStudent, async (request, res
         email: primary.email,
         mobile: primary.mobile,
         passwordHash: primary.passwordHash,
+        passwordVersion: passwordVersion(primary.passwordVersion) ?? 0,
       });
       studentsUpdated(primary.familyId);
       response.status(201).json({ student: safeStudent(sibling) });
@@ -1006,7 +1047,15 @@ router.post('/students/attempts/:attemptId/submit', requireScholarshipStudent, a
 router.use('/admin', requireAuth, requireRole('admin'));
 
 router.get('/admin/overview', async (_request, response) => {
-  const [classes, exams, studentCount, attemptCount, examEnrollmentCount, examEnrollmentCounts] = await Promise.all([
+  const [
+    classes,
+    exams,
+    studentCount,
+    attemptCount,
+    examEnrollmentCount,
+    examEnrollmentCounts,
+    resetPasswordConfig,
+  ] = await Promise.all([
     ScholarshipExamClass.find().sort({ name: 1 }).lean(),
     ScholarshipExam.find().sort({ createdAt: -1 }).lean(),
     ScholarshipStudent.countDocuments({ isActive: true }),
@@ -1015,6 +1064,7 @@ router.get('/admin/overview', async (_request, response) => {
     ScholarshipExamEnrollment.aggregate([
       { $group: { _id: { examId: '$examId', className: '$className' }, count: { $sum: 1 } } },
     ]),
+    ScholarshipPasswordConfig.exists({ _id: resetPasswordConfigId }),
   ]);
   const classCounts = await ScholarshipStudent.aggregate([
     { $match: { isActive: true } },
@@ -1056,7 +1106,95 @@ router.get('/admin/overview', async (_request, response) => {
     studentCount,
     attemptCount,
     examEnrollmentCount,
+    resetPasswordConfigured: Boolean(resetPasswordConfig),
   });
+});
+
+router.put('/admin/student-reset-password', async (request, response) => {
+  const password = String(request.body?.password ?? '');
+  if (password.length < 8 || password.length > 128) {
+    response.status(400).json({ message: 'Password must be between 8 and 128 characters.' });
+    return;
+  }
+
+  await ScholarshipPasswordConfig.findOneAndUpdate(
+    { _id: resetPasswordConfigId },
+    {
+      $set: {
+        passwordHash: createPasswordHash(password),
+        updatedBy: request.auth.username,
+      },
+    },
+    { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true }
+  );
+  studentsUpdated();
+  response.set('Cache-Control', 'no-store');
+  response.json({ configured: true });
+});
+
+router.post('/admin/students/:studentId/reset-password', async (request, response) => {
+  if (!isValidObjectId(request.params.studentId)) {
+    response.status(400).json({ message: 'Invalid student ID.' });
+    return;
+  }
+
+  const student = await ScholarshipStudent.findOne({
+    _id: request.params.studentId,
+    isActive: true,
+  }).select('_id familyId').lean();
+  if (!student) {
+    response.status(404).json({ message: 'Active student account not found.' });
+    return;
+  }
+
+  const resetConfig = await ScholarshipPasswordConfig.findById(resetPasswordConfigId)
+    .select('+passwordHash')
+    .lean();
+  if (!resetConfig) {
+    response.status(409).json({ message: 'Set the reset password before resetting a student account.' });
+    return;
+  }
+  if (!validPasswordHash(resetConfig.passwordHash)) {
+    response.status(503).json({ message: 'The saved reset password is invalid. Set it again before continuing.' });
+    return;
+  }
+
+  const familyMembers = await ScholarshipStudent.find({
+    familyId: student.familyId,
+    isActive: true,
+  }).select('passwordVersion').lean();
+  const activeAttempt = await ScholarshipExamAttempt.exists({
+    studentId: { $in: familyMembers.map((member) => member._id) },
+    status: 'in_progress',
+  });
+  if (activeAttempt) {
+    response.status(409).json({ message: 'A family student has an exam in progress. Reset the password after it is submitted.' });
+    return;
+  }
+  const nextPasswordVersion = Math.max(
+    0,
+    ...familyMembers.map((member) => passwordVersion(member.passwordVersion) ?? 0)
+  ) + 1;
+  const passwordResetAt = new Date();
+  const result = await ScholarshipStudent.updateMany(
+    { familyId: student.familyId, isActive: true },
+    {
+      $set: {
+        passwordHash: resetConfig.passwordHash,
+        passwordVersion: nextPasswordVersion,
+        passwordResetBy: request.auth.username,
+        passwordResetAt,
+      },
+    }
+  );
+  if (!result.matchedCount) {
+    response.status(404).json({ message: 'Active student account not found.' });
+    return;
+  }
+
+  studentsUpdated(student.familyId);
+  response.set('Cache-Control', 'no-store');
+  response.json({ studentsReset: result.matchedCount });
 });
 
 router.post('/admin/classes', async (request, response) => {

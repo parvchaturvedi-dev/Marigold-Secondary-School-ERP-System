@@ -10,6 +10,9 @@ const scholarshipStudentSchema = new mongoose.Schema(
     mobile: { type: String, required: true, trim: true, maxlength: 20 },
     guardianName: { type: String, trim: true, maxlength: 120, default: '' },
     passwordHash: { type: String, required: true, select: false },
+    passwordVersion: { type: Number, default: 0, min: 0 },
+    passwordResetBy: { type: String, default: '' },
+    passwordResetAt: { type: Date, default: null },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }

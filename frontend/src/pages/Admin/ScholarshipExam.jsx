@@ -66,6 +66,7 @@ function ScholarshipExam() {
     studentCount: 0,
     examEnrollmentCount: 0,
     attemptCount: 0,
+    resetPasswordConfigured: false,
   });
   const [students, setStudents] = useState([]);
   const [examEnrollments, setExamEnrollments] = useState([]);
@@ -85,9 +86,14 @@ function ScholarshipExam() {
   const [examStep, setExamStep] = useState(0);
   const [saving, setSaving] = useState(false);
   const [deletingStudentId, setDeletingStudentId] = useState('');
+  const [resettingStudentId, setResettingStudentId] = useState('');
   const [editingStudent, setEditingStudent] = useState(null);
   const [studentContactDraft, setStudentContactDraft] = useState({ email: '', mobile: '' });
   const [savingStudentContactId, setSavingStudentContactId] = useState('');
+  const [resetPasswordDialogOpen, setResetPasswordDialogOpen] = useState(false);
+  const [resetPasswordDraft, setResetPasswordDraft] = useState('');
+  const [resetPasswordConfirmation, setResetPasswordConfirmation] = useState('');
+  const [savingResetPassword, setSavingResetPassword] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
@@ -435,6 +441,68 @@ function ScholarshipExam() {
     }
   };
 
+  const openResetPasswordDialog = () => {
+    setResetPasswordDraft('');
+    setResetPasswordConfirmation('');
+    setError('');
+    setNotice('');
+    setResetPasswordDialogOpen(true);
+  };
+
+  const saveResetPassword = async (event) => {
+    event.preventDefault();
+    if (resetPasswordDraft !== resetPasswordConfirmation) {
+      setError('The passwords do not match.');
+      return;
+    }
+
+    setSavingResetPassword(true);
+    setError('');
+    setNotice('');
+    try {
+      await apiFetch(`${endpoint}/student-reset-password`, {
+        method: 'PUT',
+        body: { password: resetPasswordDraft },
+      });
+      setOverview((current) => ({ ...current, resetPasswordConfigured: true }));
+      setResetPasswordDialogOpen(false);
+      setResetPasswordDraft('');
+      setResetPasswordConfirmation('');
+      setNotice('Student reset password saved. Future resets will use this password.');
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setSavingResetPassword(false);
+    }
+  };
+
+  const resetStudentPassword = async (student) => {
+    if (!overview.resetPasswordConfigured) {
+      setError('Set the reset password before resetting a student account.');
+      return;
+    }
+    if (!window.confirm(
+      `Reset the password for ${student.name} (${student.enrollmentNumber})? This also changes the shared login for active siblings in the same family.`
+    )) return;
+
+    setResettingStudentId(student.id);
+    setError('');
+    setNotice('');
+    try {
+      const data = await apiFetch(`${endpoint}/students/${student.id}/reset-password`, {
+        method: 'POST',
+      });
+      const siblingCount = Math.max(0, data.studentsReset - 1);
+      setNotice(
+        `Password reset for ${student.name}${siblingCount ? ` and ${siblingCount} active sibling${siblingCount === 1 ? '' : 's'}` : ''}.`
+      );
+    } catch (resetError) {
+      setError(resetError.message);
+    } finally {
+      setResettingStudentId('');
+    }
+  };
+
   const editStudentContact = (student) => {
     setEditingStudent(student);
     setStudentContactDraft({
@@ -627,6 +695,73 @@ function ScholarshipExam() {
         </div>
       )}
 
+      {resetPasswordDialogOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="student-reset-password-title"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="student-reset-password-title" className="m-0 text-lg font-black">
+              Set student reset password
+            </h2>
+            <p className="mb-5 mt-1 text-sm text-slate-500">
+              Future student resets will use this password. It is stored as a secure hash and cannot be viewed again.
+            </p>
+            <form onSubmit={saveResetPassword} className="space-y-4">
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500">New password</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  maxLength={128}
+                  required
+                  value={resetPasswordDraft}
+                  onChange={(event) => setResetPasswordDraft(event.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-500"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-500">Confirm password</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  maxLength={128}
+                  required
+                  value={resetPasswordConfirmation}
+                  onChange={(event) => setResetPasswordConfirmation(event.target.value)}
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-500"
+                />
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={savingResetPassword}
+                  onClick={() => {
+                    setResetPasswordDialogOpen(false);
+                    setResetPasswordDraft('');
+                    setResetPasswordConfirmation('');
+                  }}
+                  className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingResetPassword}
+                  className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                >
+                  {savingResetPassword ? 'Saving…' : 'Save password'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
       {loading && <div className="rounded-2xl bg-white p-8 text-sm text-slate-500 shadow-sm">Loading scholarship exam workspace…</div>}
 
       {!loading && activeTab === 'dashboard' && (
@@ -752,6 +887,9 @@ function ScholarshipExam() {
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="mb-4 flex flex-wrap items-end gap-3">
             <div className="mr-auto"><h2 className="m-0 text-lg font-black">Student signup list</h2><p className="m-0 mt-1 text-xs text-slate-500">This is the account signup list. Signing up alone does not enroll a student in an exam.</p></div>
+            <button type="button" onClick={openResetPasswordDialog} className="rounded-xl border border-indigo-200 px-4 py-2.5 text-sm font-bold text-indigo-700">
+              {overview.resetPasswordConfigured ? 'Change reset password' : 'Set reset password'}
+            </button>
             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name / enrollment / contact" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" />
             <select value={studentClassFilter} onChange={(event) => setStudentClassFilter(event.target.value)} className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm"><option value="">All classes</option>{overview.classes.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}</select>
           </div>
@@ -763,9 +901,18 @@ function ScholarshipExam() {
                     <h3 className="m-0 truncate font-bold">{student.name}</h3>
                     <p className="m-0 mt-1 font-mono text-xs text-slate-500">{student.enrollmentNumber}</p>
                   </div>
-                  <div className="flex shrink-0 gap-2">
+                  <div className="flex flex-wrap justify-end gap-2">
                     <button type="button" onClick={() => editStudentContact(student)} className="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-700">
                       Edit contact
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(resettingStudentId) || !overview.resetPasswordConfigured}
+                      title={overview.resetPasswordConfigured ? 'Reset student password' : 'Set the reset password first'}
+                      onClick={() => resetStudentPassword(student)}
+                      className="rounded-lg border border-amber-200 px-3 py-2 text-xs font-bold text-amber-800 disabled:opacity-50"
+                    >
+                      {resettingStudentId === student.id ? 'Resetting…' : 'Reset password'}
                     </button>
                     <button type="button" disabled={deletingStudentId === student.id} onClick={() => removeStudent(student)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">
                       {deletingStudentId === student.id ? 'Removing…' : 'Delete'}
@@ -782,7 +929,7 @@ function ScholarshipExam() {
             ))}
           </div>
           <div className="hidden overflow-x-auto md:block">
-            <table className="w-full min-w-[900px] text-left text-sm">
+            <table className="w-full min-w-[1100px] text-left text-sm">
               <thead className="border-b text-xs uppercase text-slate-500">
                 <tr>{['Student', 'Enrollment no.', 'Class', 'Email', 'Mobile', 'Registered', 'Actions'].map((head, index) => <th key={`${head}-${index}`} className="px-3 py-3">{head}</th>)}</tr>
               </thead>
@@ -799,6 +946,15 @@ function ScholarshipExam() {
                       <div className="flex gap-2">
                         <button type="button" onClick={() => editStudentContact(student)} className="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-bold text-indigo-700">
                           Edit
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(resettingStudentId) || !overview.resetPasswordConfigured}
+                          title={overview.resetPasswordConfigured ? 'Reset student password' : 'Set the reset password first'}
+                          onClick={() => resetStudentPassword(student)}
+                          className="rounded-lg border border-amber-200 px-3 py-2 text-xs font-bold text-amber-800 disabled:opacity-50"
+                        >
+                          {resettingStudentId === student.id ? 'Resetting…' : 'Reset password'}
                         </button>
                         <button type="button" disabled={deletingStudentId === student.id} onClick={() => removeStudent(student)} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50">
                           {deletingStudentId === student.id ? 'Removing…' : 'Delete'}
