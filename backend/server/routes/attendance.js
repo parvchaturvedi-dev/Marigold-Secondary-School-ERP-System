@@ -31,6 +31,7 @@ import {
   normalizeClassName,
 } from '../utils/teacherAccess.js';
 import { buildStaffAttendanceSummary } from '../utils/staffAttendanceSummary.js';
+import { normalizeAttendanceGeofence } from '../utils/attendanceGeofence.js';
 import {
   ATTENDANCE_OVERRIDE_TTL_MS,
   buildAttendanceOverrideTokenFilter,
@@ -206,13 +207,7 @@ const validateAttendanceExecution = async (request, response, next) => {
 
   const latitude = toNumber(request.body?.gpsLatitude ?? request.body?.latitude ?? metadata.latitude);
   const longitude = toNumber(request.body?.gpsLongitude ?? request.body?.longitude ?? metadata.longitude);
-  const hasSchoolFence =
-    Number.isFinite(setting.geofenceLatitude) &&
-    Number.isFinite(setting.geofenceLongitude) &&
-    setting.geofenceLatitude >= -90 &&
-    setting.geofenceLatitude <= 90 &&
-    setting.geofenceLongitude >= -180 &&
-    setting.geofenceLongitude <= 180;
+  const schoolFence = normalizeAttendanceGeofence(setting);
   const action = clean(request.body?.action).toLowerCase();
   const source = clean(request.body?.source).toLowerCase();
   // Any non-admin write must clear the geofence — closes the QR-scan bypass
@@ -227,7 +222,7 @@ const validateAttendanceExecution = async (request, response, next) => {
   // Guard both directions: if the admin hasn't configured the fence yet, refuse
   // instead of silently letting people clock from anywhere.
   if (isSelfService) {
-    if (!hasSchoolFence) {
+    if (!schoolFence) {
       response.status(400).json({
         message: 'School location is not configured. Ask an admin to set the geofence in Attendance settings.',
       });
@@ -243,7 +238,7 @@ const validateAttendanceExecution = async (request, response, next) => {
     }
     const distance = haversineDistanceMeters(
       { latitude, longitude },
-      { latitude: setting.geofenceLatitude, longitude: setting.geofenceLongitude }
+      schoolFence
     );
     const allowed = Number(setting.geofenceRadiusMeters || 50);
     if (distance > allowed) {
