@@ -1,6 +1,10 @@
 const toCoordinate = (value) => {
+  const isBsonNumber =
+    value &&
+    typeof value === 'object' &&
+    ['Double', 'Int32', 'Long', 'Decimal128'].includes(value._bsontype);
   if (
-    (typeof value !== 'number' && typeof value !== 'string') ||
+    (!isBsonNumber && typeof value !== 'number' && typeof value !== 'string') ||
     (typeof value === 'string' && !value.trim())
   ) {
     return null;
