@@ -56,14 +56,20 @@ export default function MeetingsScreen({ rows, user, reload }) {
   }, [fetchMeetings]);
 
   useEffect(() => {
-    if (Array.isArray(rows)) {
-      setMeetings(rows);
-      setLoading(false);
-      return;
-    }
-    localRefetch();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows]);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      if (Array.isArray(rows)) {
+        setMeetings(rows);
+        setLoading(false);
+        return;
+      }
+      localRefetch();
+    });
+    return () => {
+      active = false;
+    };
+  }, [localRefetch, rows]);
 
   async function refreshAfterMutation() {
     if (typeof reload === "function") {

@@ -79,7 +79,13 @@ export default function AcademicCalendarScreen({ user }) {
   }, []);
 
   useEffect(() => {
-    loadCalendar();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadCalendar();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadCalendar]);
 
   useEffect(() => onRealtimeEvent((event) => {

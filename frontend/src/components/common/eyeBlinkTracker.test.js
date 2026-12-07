@@ -2,23 +2,30 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createEyeBlinkTracker } from './eyeBlinkTracker.js';
 
-test('counts blinks relative to the captured open-eye baseline', () => {
+test('counts three complete blinks relative to each eye open baseline', () => {
   const tracker = createEyeBlinkTracker();
-  for (let frame = 0; frame < 8; frame += 1) tracker.update(0.3, 0.29, frame * 100);
+  for (let frame = 0; frame < 8; frame += 1) tracker.update(0.3, 0.28, frame * 100);
 
   for (let blink = 0; blink < 3; blink += 1) {
     const start = 1000 + blink * 500;
-    tracker.update(0.16, 0.15, start);
-    tracker.update(0.29, 0.3, start + 140);
+    tracker.update(0.08, 0.07, start);
+    tracker.update(0.08, 0.07, start + 70);
+    tracker.update(0.3, 0.28, start + 150);
   }
 
   assert.equal(tracker.count, 3);
 });
 
-test('does not count eye closures that last too long', () => {
+test('ignores a wink, a brief tracking dip, and eye closures that last too long', () => {
   const tracker = createEyeBlinkTracker();
-  for (let frame = 0; frame < 8; frame += 1) tracker.update(0.3, 0.3, frame * 100);
-  tracker.update(0.15, 0.15, 1000);
-  tracker.update(0.3, 0.3, 2100);
+  for (let frame = 0; frame < 8; frame += 1) tracker.update(0.3, 0.28, frame * 100);
+  tracker.update(0.08, 0.28, 1000);
+  tracker.update(0.3, 0.28, 1100);
+  tracker.update(0.08, 0.07, 1200);
+  tracker.update(0.3, 0.28, 1240);
+  tracker.update(0.08, 0.07, 1400);
+  tracker.update(0.08, 0.07, 2400);
+  tracker.update(0.3, 0.28, 2500);
+
   assert.equal(tracker.count, 0);
 });

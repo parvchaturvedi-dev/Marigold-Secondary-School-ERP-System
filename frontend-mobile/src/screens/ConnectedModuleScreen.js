@@ -12,7 +12,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 
 import { useAuth } from "../auth/AuthContext";
 import {
@@ -51,7 +51,7 @@ import ExaminationsScreen from "./modules/examinations/ExaminationsScreen";
 import MeetingsScreen from "./modules/meetings/MeetingsScreen";
 import AssignmentsScreen from "./modules/assignments/AssignmentsScreen";
 import TeacherMyClassScreen from "../modules/teacher/screens/TeacherMyClassScreen";
-import { resolveModuleScreen } from "./modules/registry";
+import { moduleScreens } from "./modules/registry";
 import { exportIdCardPdf, exportManyIdCards } from "./modules/idcard/exportIdCard";
 
 // Module titles whose bespoke screen already renders its own PageHeader — these
@@ -319,8 +319,21 @@ export default function ConnectedModuleScreen() {
   const [acting, setActing] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState(() => initialForm(selectedModule, user));
+  const [formContext, setFormContext] = useState({ module: selectedModule, title: selectedModule, user });
 
   const title = config?.title || selectedModule || "Module";
+  const moduleChanged = formContext.module !== selectedModule || formContext.user !== user;
+  if (moduleChanged || formContext.title !== title) {
+    setFormContext({ module: selectedModule, title, user });
+    setForm(initialForm(title, user));
+    if (moduleChanged) setLoading(true);
+  }
+  const applyModuleData = useCallback((data) => {
+    setError("");
+    setConfig(data.config);
+    setRows(data.rows);
+    setRawPayload(data.payload);
+  }, []);
   const unreadIds = useMemo(
     () => rows.filter((item) => item.unread).map((item) => item.id).filter(Boolean),
     [rows]
@@ -331,20 +344,30 @@ export default function ConnectedModuleScreen() {
     setError("");
     try {
       const data = await fetchModuleData(selectedModule, user);
-      setConfig(data.config);
-      setRows(data.rows);
-      setRawPayload(data.payload);
+      applyModuleData(data);
     } catch (loadError) {
       setError(loadError.message);
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [selectedModule, user]);
+  }, [applyModuleData, selectedModule, user]);
 
   useEffect(() => {
-    setForm(initialForm(title, user));
-    load();
-  }, [load, title, user]);
+    let active = true;
+    fetchModuleData(selectedModule, user)
+      .then((data) => {
+        if (active) applyModuleData(data);
+      })
+      .catch((loadError) => {
+        if (active) setError(loadError.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [applyModuleData, selectedModule, user]);
 
   useEffect(() => {
     let timer = null;
@@ -594,7 +617,7 @@ export default function ConnectedModuleScreen() {
     </View>
   );
 
-  const RegisteredScreen = resolveModuleScreen(title);
+  const RegisteredScreen = moduleScreens[title];
   if (title === "My Class" && user?.role === "teacher") {
     return <TeacherMyClassScreen />;
   }

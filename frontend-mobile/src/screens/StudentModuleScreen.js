@@ -100,7 +100,11 @@ function MyClass({ student }) {
   const [error, setError] = useState("");
 
   const load = useCallback(async ({ isRefresh = false } = {}) => {
-    isRefresh ? setRefreshing(true) : setLoading(true);
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setError("");
     try {
       const payload = await fetchClassInfo();
@@ -108,12 +112,22 @@ function MyClass({ student }) {
     } catch (err) {
       setError(err.message || "Failed to load class information.");
     } finally {
-      isRefresh ? setRefreshing(false) : setLoading(false);
+      if (isRefresh) {
+        setRefreshing(false);
+      } else {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   useEffect(() => onRealtimeEvent((event) => {

@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Loader2, Search, ShieldCheck, Trash2, UserRound } from 'lucide-react';
+import { CheckCircle2, Loader2, QrCode, Search, ShieldCheck, Trash2, UserRound, X } from 'lucide-react';
+import QRCode from 'qrcode';
 import { apiFetch } from '../../components/common/api';
-import FaceCapture from '../../components/common/FaceCapture';
 
 const FaceRegistration = () => {
   const [staff, setStaff] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState(null);
-  const [consent, setConsent] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const [issuingFor, setIssuingFor] = useState('');
+  const [issuedQr, setIssuedQr] = useState(null);
+  const [qrImage, setQrImage] = useState('');
+  const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [encryptionConfigured, setEncryptionConfigured] = useState(true);
 
   const loadStaff = useCallback(async () => {
@@ -31,6 +33,49 @@ const FaceRegistration = () => {
     loadStaff();
   }, [loadStaff]);
 
+  useEffect(() => {
+    if (!issuedQr?.expiresAt) return undefined;
+    const updateRemaining = () => {
+      setRemainingSeconds(
+        Math.max(0, Math.ceil((new Date(issuedQr.expiresAt).getTime() - Date.now()) / 1000))
+      );
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [issuedQr]);
+
+  useEffect(() => {
+    if (!issuedQr) return undefined;
+    let active = true;
+    const checkRegistration = async () => {
+      try {
+        const result = await apiFetch('/attendance/face-templates');
+        if (!active) return;
+        const refreshedStaff = result.staff || [];
+        setStaff(refreshedStaff);
+        const registered = refreshedStaff.some(
+          (person) =>
+            person.entityType === issuedQr.entityType &&
+            person.entityId === issuedQr.entityId &&
+            person.faceRegistered
+        );
+        if (registered) {
+          setNotice(`Face registered for ${issuedQr.displayName}.`);
+          setIssuedQr(null);
+          setQrImage('');
+        }
+      } catch (refreshError) {
+        if (active) setError(refreshError.message || 'Could not refresh face-registration status.');
+      }
+    };
+    const timer = window.setInterval(checkRegistration, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [issuedQr]);
+
   const filteredStaff = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) return staff;
@@ -41,31 +86,51 @@ const FaceRegistration = () => {
     );
   }, [search, staff]);
 
-  const registerFace = async ({ descriptor, blinkCount }) => {
-    if (!selected) throw new Error('Select a staff member before face registration.');
-    if (!consent) throw new Error('Staff consent is required before face registration.');
-    setIsSaving(true);
+  const issueRegistrationQr = async (person) => {
+    const key = `${person.entityType}:${person.entityId}`;
+    setIssuingFor(key);
     setError('');
+    setNotice('');
     try {
-      await apiFetch('/attendance/face-templates', {
+      const result = await apiFetch('/attendance/face-registration-challenges', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          entityType: selected.entityType,
-          entityId: selected.entityId,
-          consent: true,
-          blinkCount,
-          descriptor,
+          entityType: person.entityType,
+          entityId: person.entityId,
         }),
       });
-      setSelected(null);
-      setConsent(false);
-      await loadStaff();
-    } catch (saveError) {
-      setError(saveError.message || 'Face registration failed.');
-      throw saveError;
+      const dataUrl = await QRCode.toDataURL(`MGPS-FACE-REGISTRATION:${result.token}`, {
+        errorCorrectionLevel: 'M',
+        margin: 2,
+        width: 320,
+      });
+      setIssuedQr({
+        ...result,
+        entityType: person.entityType,
+        entityId: person.entityId,
+      });
+      setQrImage(dataUrl);
+    } catch (issueError) {
+      setError(issueError.message || 'Could not create a face-registration QR.');
     } finally {
-      setIsSaving(false);
+      setIssuingFor('');
+    }
+  };
+
+  const closeQr = async () => {
+    const token = issuedQr?.token;
+    setIssuedQr(null);
+    setQrImage('');
+    if (!token || remainingSeconds <= 0) return;
+    try {
+      await apiFetch('/attendance/staff-challenges/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+    } catch (revokeError) {
+      setError(revokeError.message || 'Could not revoke the unused face-registration QR.');
     }
   };
 
@@ -115,42 +180,32 @@ const FaceRegistration = () => {
         </div>
       )}
 
-      {selected && (
-        <div className="glass-card rounded-3xl p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="font-black text-slate-900">Register {selected.displayName}</h2>
-              <p className="text-xs text-slate-500">{selected.designation} · {selected.entityId}</p>
+      {notice && (
+        <p role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-xs font-bold text-emerald-800">
+          {notice}
+        </p>
+      )}
+
+      {issuedQr && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/70 p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="face-registration-qr-title" className="w-full max-w-sm space-y-4 rounded-3xl bg-white p-5 text-center shadow-2xl">
+            <div className="flex items-center justify-between gap-3 text-left">
+              <div>
+                <h2 id="face-registration-qr-title" className="text-base font-black text-slate-900">Register {issuedQr.displayName}</h2>
+                <p className="text-xs font-semibold capitalize text-slate-500">{issuedQr.role} · scan with the MGHUB app</p>
+              </div>
+              <button type="button" onClick={closeQr} aria-label="Close QR code" className="rounded-xl p-2 text-slate-500 hover:bg-slate-100">
+                <X className="h-5 w-5" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => { setSelected(null); setConsent(false); }}
-              disabled={isSaving}
-              className="text-xs font-bold text-slate-500 hover:text-slate-900"
-            >
-              Cancel
-            </button>
-          </div>
-          <label className="flex items-start gap-3 rounded-2xl border border-indigo-100 bg-indigo-50/60 p-3 text-xs leading-relaxed text-slate-700">
-            <input
-              type="checkbox"
-              checked={consent}
-              onChange={(event) => setConsent(event.target.checked)}
-              className="mt-0.5 h-4 w-4 accent-indigo-600"
-              disabled={isSaving}
-            />
-            <span>
-              I am {selected.displayName} and I consent to use of my face template for staff attendance.
-              I understand only an encrypted numerical template is stored, no camera photo/video is saved,
-              and the registration can be revoked and deleted.
-            </span>
-          </label>
-          <FaceCapture
-            key={`${selected.entityType}:${selected.entityId}`}
-            onCapture={registerFace}
-            disabled={!consent || isSaving || !encryptionConfigured}
-            buttonLabel={isSaving ? 'Registering...' : 'Start 10-second enrollment'}
-          />
+            {qrImage && <img src={qrImage} alt={`Face registration QR for ${issuedQr.displayName}`} className="mx-auto h-64 w-64" />}
+            <p className={`text-sm font-black ${remainingSeconds ? 'text-indigo-700' : 'text-rose-700'}`}>
+              {remainingSeconds ? `QR expires in ${remainingSeconds}s` : 'QR expired. Close and issue a new QR.'}
+            </p>
+            <p className="text-[11px] leading-relaxed text-slate-500">
+              The staff member must scan this QR in the mobile app, confirm consent, and complete the face scan before it expires.
+            </p>
+          </section>
         </div>
       )}
 
@@ -208,10 +263,13 @@ const FaceRegistration = () => {
                 ) : (
                   <button
                     type="button"
-                    disabled={!encryptionConfigured}
-                    onClick={() => { setSelected(person); setConsent(false); setError(''); }}
-                    className="h-9 rounded-xl bg-indigo-600 px-3 text-xs font-black text-white disabled:opacity-50"
+                    disabled={!encryptionConfigured || Boolean(issuingFor)}
+                    onClick={() => issueRegistrationQr(person)}
+                    className="inline-flex h-9 items-center gap-1 rounded-xl bg-indigo-600 px-3 text-xs font-black text-white disabled:opacity-50"
                   >
+                    {issuingFor === `${person.entityType}:${person.entityId}`
+                      ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      : <QrCode className="h-3.5 w-3.5" />}
                     Register face
                   </button>
                 )}

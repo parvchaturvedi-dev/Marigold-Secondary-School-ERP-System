@@ -150,6 +150,7 @@ const normalizeStudent = (student = {}, index = 0, className = "") => ({
 export default function ExaminationManageScreen({ user, initialSection = "exam" }) {
   const { palette } = useTheme();
   const banner = useBanner();
+  const { showError } = banner;
   const role = user?.role || "";
   const isTeacher = role === "teacher";
   const initialTeacherSection = initialSection === "paper" ? "paper" : "marks";
@@ -200,8 +201,22 @@ export default function ExaminationManageScreen({ user, initialSection = "exam" 
   }, []);
 
   useEffect(() => {
-    loadState();
-  }, [loadState]);
+    let active = true;
+    const initialLoad = async () => {
+      try {
+        const data = await apiRequest("/examinations/state");
+        if (active) setState(normalizeState(data));
+      } catch (err) {
+        if (active) showError(err.message || "Could not load examination records.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    initialLoad();
+    return () => {
+      active = false;
+    };
+  }, [showError]);
 
   useEffect(() => onRealtimeEvent((event) => {
     if (matchesRealtimeModule(event, "examinations") && !saving) {
@@ -659,22 +674,18 @@ function PaperSection({
     },
     [banner, rejectCommentByPaperId, setState]
   );
-  const [examId, setExamId] = useState(state.exams[0]?.id || "");
-  const [className, setClassName] = useState(classNames[0] || "");
+  const [examChoice, setExamId] = useState(state.exams[0]?.id || "");
+  const examId = state.exams.some((exam) => exam.id === examChoice)
+    ? examChoice
+    : state.exams[0]?.id || "";
+  const [classChoice, setClassName] = useState(classNames[0] || "");
+  const className = classNames.includes(classChoice) ? classChoice : classNames[0] || "";
   const subjects = useMemo(() => subjectsForClass(className), [className, subjectsForClass]);
-  const [subject, setSubject] = useState(subjects[0] || "");
+  const [subjectChoice, setSubject] = useState(subjects[0] || "");
+  const subject = subjects.includes(subjectChoice) ? subjectChoice : subjects[0] || "";
   const [type, setType] = useState(PAPER_TYPES[0]);
   const [maxMarks, setMaxMarks] = useState("80");
 
-  useEffect(() => {
-    if (!examId && state.exams[0]) setExamId(state.exams[0].id);
-  }, [examId, state.exams]);
-  useEffect(() => {
-    if (!className && classNames[0]) setClassName(classNames[0]);
-  }, [className, classNames]);
-  useEffect(() => {
-    if (!subjects.includes(subject)) setSubject(subjects[0] || "");
-  }, [subjects, subject]);
 
   const exam = state.exams.find((e) => e.id === examId);
 
@@ -896,23 +907,19 @@ function PaperSection({
 // ---------------------------------------------------------------------------
 function ScheduleSection({ state, saving, commit, banner, classNames, subjectsForClass }) {
   const { palette } = useTheme();
-  const [examId, setExamId] = useState(state.exams[0]?.id || "");
-  const [className, setClassName] = useState(classNames[0] || "");
+  const [examChoice, setExamId] = useState(state.exams[0]?.id || "");
+  const examId = state.exams.some((exam) => exam.id === examChoice)
+    ? examChoice
+    : state.exams[0]?.id || "";
+  const [classChoice, setClassName] = useState(classNames[0] || "");
+  const className = classNames.includes(classChoice) ? classChoice : classNames[0] || "";
   const subjects = useMemo(() => subjectsForClass(className), [className, subjectsForClass]);
-  const [subject, setSubject] = useState(subjects[0] || "");
+  const [subjectChoice, setSubject] = useState(subjects[0] || "");
+  const subject = subjects.includes(subjectChoice) ? subjectChoice : subjects[0] || "";
   const [date, setDate] = useState(todayIso());
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("12:00");
 
-  useEffect(() => {
-    if (!examId && state.exams[0]) setExamId(state.exams[0].id);
-  }, [examId, state.exams]);
-  useEffect(() => {
-    if (!className && classNames[0]) setClassName(classNames[0]);
-  }, [className, classNames]);
-  useEffect(() => {
-    if (!subjects.includes(subject)) setSubject(subjects[0] || "");
-  }, [subjects, subject]);
 
   const handleSave = async () => {
     if (!examId) return banner.showError("Select an examination first.");
@@ -1023,22 +1030,15 @@ function MarksSection({
   actorRole,
 }) {
   const { palette } = useTheme();
-  const [examId, setExamId] = useState(state.exams[0]?.id || "");
-  const [className, setClassName] = useState(classNames[0] || "");
+  const [examChoice, setExamId] = useState(state.exams[0]?.id || "");
+  const examId = state.exams.some((exam) => exam.id === examChoice)
+    ? examChoice
+    : state.exams[0]?.id || "";
+  const [classChoice, setClassName] = useState(classNames[0] || "");
+  const className = classNames.includes(classChoice) ? classChoice : classNames[0] || "";
   const subjects = useMemo(() => subjectsForClass(className), [className, subjectsForClass]);
-  const [subject, setSubject] = useState(subjects[0] || "");
-  const [maxMarks, setMaxMarks] = useState("100");
-  const [rows, setRows] = useState([]);
-
-  useEffect(() => {
-    if (!examId && state.exams[0]) setExamId(state.exams[0].id);
-  }, [examId, state.exams]);
-  useEffect(() => {
-    if (!className && classNames[0]) setClassName(classNames[0]);
-  }, [className, classNames]);
-  useEffect(() => {
-    if (!subjects.includes(subject)) setSubject(subjects[0] || "");
-  }, [subjects, subject]);
+  const [subjectChoice, setSubject] = useState(subjects[0] || "");
+  const subject = subjects.includes(subjectChoice) ? subjectChoice : subjects[0] || "";
 
   const existingRecord = useMemo(
     () =>
@@ -1047,14 +1047,14 @@ function MarksSection({
       ),
     [state.marks, examId, className, subject]
   );
-
-  // Load the class roster and merge any previously saved marks (web parity).
-  useEffect(() => {
-    const roster = studentsForClass(className);
-    setMaxMarks(String(existingRecord?.maxMarks || 100));
-    setRows(
-      roster.map((student) => {
-        const saved = (existingRecord?.rows || []).find(
+  const roster = useMemo(
+    () => studentsForClass(className),
+    [className, studentsForClass]
+  );
+  const buildRows = useCallback(
+    (students, record) =>
+      students.map((student) => {
+        const saved = (record?.rows || []).find(
           (row) => row.studentId === student.id || row.admissionNumber === student.admissionNumber
         );
         return {
@@ -1065,9 +1065,43 @@ function MarksSection({
           marks: saved?.marks ?? "",
           remark: saved?.remark || "",
         };
-      })
-    );
-  }, [className, subject, examId, existingRecord, studentsForClass]);
+      }),
+    []
+  );
+  const [marksDraft, setMarksDraft] = useState(() => ({
+    examId,
+    className,
+    subject,
+    roster,
+    record: existingRecord,
+    maxMarks: String(existingRecord?.maxMarks || 100),
+    rows: buildRows(roster, existingRecord),
+  }));
+  if (
+    marksDraft.examId !== examId ||
+    marksDraft.className !== className ||
+    marksDraft.subject !== subject ||
+    marksDraft.roster !== roster ||
+    marksDraft.record !== existingRecord
+  ) {
+    setMarksDraft({
+      examId,
+      className,
+      subject,
+      roster,
+      record: existingRecord,
+      maxMarks: String(existingRecord?.maxMarks || 100),
+      rows: buildRows(roster, existingRecord),
+    });
+  }
+  const maxMarks = marksDraft.maxMarks;
+  const rows = marksDraft.rows;
+  const setMaxMarks = (value) => setMarksDraft((current) => ({ ...current, maxMarks: value }));
+  const setRows = (update) =>
+    setMarksDraft((current) => ({
+      ...current,
+      rows: typeof update === "function" ? update(current.rows) : update,
+    }));
 
   const updateRow = (studentId, field, value) => {
     setRows((current) =>
@@ -1134,7 +1168,14 @@ function MarksSection({
           label="Class"
           options={classNames}
           value={className}
-          onChange={setClassName}
+          onChange={(value) => {
+            setClassName(value);
+            const nextSubjects = subjectsForClass(value);
+            const nextSubject = nextSubjects.includes(subjectChoice)
+              ? subjectChoice
+              : nextSubjects[0] || "";
+            setSubject(nextSubject);
+          }}
           placeholder={classNames.length ? "Select class" : "No classes found."}
         />
         <Select
@@ -1212,17 +1253,14 @@ function MarksSection({
 // success banner is needed here.
 function ReportCardsSection({ state, banner, classNames, studentsForClass }) {
   const { palette } = useTheme();
-  const [className, setClassName] = useState(classNames[0] || "");
-  const [examId, setExamId] = useState(state.exams[0]?.id || "");
+  const [classChoice, setClassName] = useState(classNames[0] || "");
+  const className = classNames.includes(classChoice) ? classChoice : classNames[0] || "";
+  const [examChoice, setExamId] = useState(state.exams[0]?.id || "");
+  const examId = state.exams.some((exam) => exam.id === examChoice)
+    ? examChoice
+    : state.exams[0]?.id || "";
   const [studentId, setStudentId] = useState("");
   const [generating, setGenerating] = useState(false);
-
-  useEffect(() => {
-    if (!className && classNames[0]) setClassName(classNames[0]);
-  }, [className, classNames]);
-  useEffect(() => {
-    if (!examId && state.exams[0]) setExamId(state.exams[0].id);
-  }, [examId, state.exams]);
 
   const selectedExam = useMemo(
     () => state.exams.find((e) => e.id === examId) || null,
@@ -1236,16 +1274,13 @@ function ReportCardsSection({ state, banner, classNames, studentsForClass }) {
     [className, studentsForClass]
   );
 
-  // Reset the single-student picker whenever the class roster changes.
-  useEffect(() => {
-    if (!students.some((s) => s.id === studentId)) {
-      setStudentId(students[0]?.id || "");
-    }
-  }, [students, studentId]);
+  const effectiveStudentId = students.some((s) => s.id === studentId)
+    ? studentId
+    : students[0]?.id || "";
 
   const selectedStudent = useMemo(
-    () => students.find((s) => s.id === studentId) || null,
-    [students, studentId]
+    () => students.find((s) => s.id === effectiveStudentId) || null,
+    [students, effectiveStudentId]
   );
 
   const scheduleForSelection = useMemo(
@@ -1397,7 +1432,7 @@ function ReportCardsSection({ state, banner, classNames, studentsForClass }) {
                 value: s.id,
                 label: `${s.displayName}${s.rollNo ? ` · Roll ${s.rollNo}` : ""}`,
               }))}
-              value={studentId}
+              value={effectiveStudentId}
               onChange={setStudentId}
               placeholder="Select student"
             />
@@ -1544,7 +1579,7 @@ function BoardExaminationDesk({ state, banner, user, studentsForClass, reloadSta
   }, [isAdmin]);
 
   useEffect(() => {
-    loadAccess();
+    Promise.resolve().then(loadAccess);
   }, [loadAccess]);
 
   const requestAccess = async () => {
@@ -1595,24 +1630,14 @@ function BoardExaminationDesk({ state, banner, user, studentsForClass, reloadSta
   const clerkApproved = isAdmin || accessStatus === "approved";
 
   // ---- Selectors -----------------------------------------------------------
-  const [selectedClass, setSelectedClass] = useState("");
-  const [selectedExamId, setSelectedExamId] = useState("");
-
-  useEffect(() => {
-    if (!boardClasses.length) return;
-    if (!selectedClass || !boardClasses.includes(selectedClass)) {
-      setSelectedClass(boardClasses[0]);
-    }
-  }, [boardClasses, selectedClass]);
-
-  useEffect(() => {
-    if (!exams.length) return;
-    const existing = exams.some((exam) => exam.id === selectedExamId);
-    if (!selectedExamId || !existing) {
-      const finalExam = exams.find((exam) => isFinalExam(exam));
-      setSelectedExamId((finalExam || exams[0]).id);
-    }
-  }, [exams, selectedExamId]);
+  const [selectedClassChoice, setSelectedClass] = useState("");
+  const selectedClass = boardClasses.includes(selectedClassChoice)
+    ? selectedClassChoice
+    : boardClasses[0] || "";
+  const [selectedExamChoice, setSelectedExamId] = useState("");
+  const selectedExamId = exams.some((exam) => exam.id === selectedExamChoice)
+    ? selectedExamChoice
+    : (exams.find((exam) => isFinalExam(exam)) || exams[0])?.id || "";
 
   // ---- Timetable -----------------------------------------------------------
   const [timetable, setTimetable] = useState([]);
@@ -1623,6 +1648,7 @@ function BoardExaminationDesk({ state, banner, user, studentsForClass, reloadSta
   const loadTimetable = useCallback(async () => {
     if (!clerkApproved || !selectedClass || !selectedExamId) {
       setTimetable([]);
+      setTimetableLoading(false);
       return;
     }
     setTimetableLoading(true);
@@ -1643,7 +1669,7 @@ function BoardExaminationDesk({ state, banner, user, studentsForClass, reloadSta
   }, [clerkApproved, selectedClass, selectedExamId]);
 
   useEffect(() => {
-    loadTimetable();
+    Promise.resolve().then(loadTimetable);
   }, [loadTimetable]);
 
   const uploadTimetable = async () => {
@@ -1742,6 +1768,7 @@ function BoardExaminationDesk({ state, banner, user, studentsForClass, reloadSta
   const loadResults = useCallback(async () => {
     if (!clerkApproved || !selectedClass || !selectedExamId) {
       setResults([]);
+      setResultsLoading(false);
       return;
     }
     setResultsLoading(true);
@@ -1762,7 +1789,7 @@ function BoardExaminationDesk({ state, banner, user, studentsForClass, reloadSta
   }, [clerkApproved, selectedClass, selectedExamId]);
 
   useEffect(() => {
-    loadResults();
+    Promise.resolve().then(loadResults);
   }, [loadResults]);
 
   const resultByAdmission = useMemo(() => {

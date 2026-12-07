@@ -9,10 +9,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Image, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system";
-import { pbkdf2 } from "@noble/hashes/pbkdf2";
-import { sha256 } from "@noble/hashes/sha2";
-import { gcm } from "@noble/ciphers/aes";
+import * as FileSystem from "expo-file-system/legacy";
+import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { gcm } from "@noble/ciphers/aes.js";
 
 import {
   Banner,
@@ -177,7 +177,13 @@ export default function VaultScreen() {
   }, [showError]);
 
   useEffect(() => {
-    loadVault();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadVault();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadVault]);
 
   useEffect(() => onRealtimeEvent((event) => {

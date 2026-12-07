@@ -63,6 +63,7 @@ import {
 const STUDENTS_NS = "admin-student-management-students";
 const CLASSES_NS = "admin-class-management-classes";
 const PREFERENCES_NS = "admin-class-preferences";
+const currentTimestamp = () => Date.now();
 
 const StatusPill = ({ status }) => {
   const palette =
@@ -347,7 +348,7 @@ export default function FinanceScreen({ user }) {
     try {
       let newIso = payment.date;
       if (editPayDate) {
-        const d = new Date(payment.date || Date.now());
+        const d = new Date(payment.date || currentTimestamp());
         const [y, m, day] = editPayDate.split("-").map(Number);
         if (y && m && day) {
           d.setFullYear(y, m - 1, day);

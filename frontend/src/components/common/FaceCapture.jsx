@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createEyeBlinkTracker } from './eyeBlinkTracker';
 
-const SCAN_DURATION_MS = 10_000;
+const SCAN_DURATION_MS = 15_000;
 const sleep = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 
 const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
@@ -34,30 +34,39 @@ const loadFaceModels = () => {
   return modelsPromise;
 };
 
-export default function FaceCapture({ onCapture, disabled = false, buttonLabel = 'Start 10-second face scan' }) {
+export default function FaceCapture({
+  onCapture,
+  disabled = false,
+  buttonLabel = 'Start 15-second face scan',
+  autoStart = false,
+}) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const cancelledRef = useRef(false);
+  const autoStartRef = useRef(false);
   const [phase, setPhase] = useState('idle');
-  const [secondsLeft, setSecondsLeft] = useState(10);
+  const [secondsLeft, setSecondsLeft] = useState(Math.ceil(SCAN_DURATION_MS / 1000));
   const [blinkCount, setBlinkCount] = useState(0);
+  const [faceDetected, setFaceDetected] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState('user');
   const [error, setError] = useState('');
 
-  const stopCamera = () => {
+  const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
-  };
+  }, []);
 
   useEffect(() => () => {
     cancelledRef.current = true;
     stopCamera();
-  }, []);
+  }, [stopCamera]);
 
-  const startScan = async () => {
+  const startScan = useCallback(async () => {
     setError('');
     setBlinkCount(0);
-    setSecondsLeft(10);
+    setFaceDetected(false);
+    setSecondsLeft(Math.ceil(SCAN_DURATION_MS / 1000));
     cancelledRef.current = false;
     setPhase('loading');
 
@@ -70,7 +79,7 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
-          facingMode: { exact: 'environment' },
+          facingMode: { ideal: cameraFacing },
           width: { ideal: 640 },
           height: { ideal: 480 },
         },
@@ -87,7 +96,7 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
 
       const startAt = performance.now();
       const blinkTracker = createEyeBlinkTracker();
-      let latestDescriptor = null;
+      const descriptors = [];
       setPhase('scanning');
 
       while (!cancelledRef.current && performance.now() - startAt < SCAN_DURATION_MS) {
@@ -98,17 +107,20 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
           const result = await faceapi
             .detectSingleFace(
               video,
-              new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.55 })
+                new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 })
             )
             .withFaceLandmarks()
             .withFaceDescriptor();
 
           if (result) {
-            latestDescriptor = Array.from(result.descriptor);
+              descriptors.push(Array.from(result.descriptor));
+              setFaceDetected(true);
             const leftEye = eyeAspectRatio(result.landmarks.getLeftEye());
             const rightEye = eyeAspectRatio(result.landmarks.getRightEye());
             const count = blinkTracker.update(leftEye, rightEye, performance.now());
             setBlinkCount(count);
+          } else {
+              setFaceDetected(false);
           }
         }
 
@@ -120,12 +132,16 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
       if (blinkTracker.count < 3) {
         throw new Error(`Only ${blinkTracker.count} blink${blinkTracker.count === 1 ? '' : 's'} detected. Keep your eyes open briefly, then blink naturally at least 3 times.`);
       }
-      if (!latestDescriptor) {
+      if (!descriptors.length) {
         throw new Error('A clear face was not detected. Keep your face centered and try again.');
       }
 
+      const latestDescriptors = descriptors.slice(-10);
+      const descriptor = latestDescriptors[0].map((_, index) =>
+        latestDescriptors.reduce((sum, sample) => sum + sample[index], 0) / latestDescriptors.length
+      );
       setPhase('submitting');
-      await onCapture({ descriptor: latestDescriptor, blinkCount: blinkTracker.count });
+      await onCapture({ descriptor, blinkCount: blinkTracker.count });
       if (!cancelledRef.current) setPhase('complete');
     } catch (scanError) {
       stopCamera();
@@ -134,7 +150,13 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
         setPhase('idle');
       }
     }
-  };
+  }, [cameraFacing, onCapture, stopCamera]);
+
+  useEffect(() => {
+    if (!autoStart || autoStartRef.current) return;
+    autoStartRef.current = true;
+    startScan();
+  }, [autoStart, startScan]);
 
   return (
     <div className="space-y-3">
@@ -153,6 +175,11 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
           Blink count: <strong className="text-indigo-700">{blinkCount}/3</strong>
         </span>
         {phase === 'scanning' && (
+          <span className={faceDetected ? 'text-emerald-700' : 'text-amber-700'}>
+            {faceDetected ? 'Face detected' : 'Align your face with the camera'}
+          </span>
+        )}
+        {phase === 'scanning' && (
           <span className="text-indigo-700">Scan time: {secondsLeft}s</span>
         )}
         {phase === 'loading' && <span className="text-slate-500">Loading on-device face models...</span>}
@@ -164,6 +191,16 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
           {error}
         </p>
       )}
+      {phase === 'idle' && (
+        <button
+          type="button"
+          onClick={() => setCameraFacing((current) => current === 'user' ? 'environment' : 'user')}
+          disabled={disabled}
+          className="mr-2 h-10 rounded-xl border border-slate-200 px-4 text-xs font-black text-slate-700 disabled:opacity-50"
+        >
+          Use {cameraFacing === 'user' ? 'rear' : 'front'} camera
+        </button>
+      )}
       <button
         type="button"
         onClick={startScan}
@@ -173,7 +210,7 @@ export default function FaceCapture({ onCapture, disabled = false, buttonLabel =
         {phase === 'scanning' ? 'Scanning...' : buttonLabel}
       </button>
       <p className="text-[11px] leading-relaxed text-slate-500">
-        Rear-camera video is processed on this device only and is never uploaded or saved. Keep your face in frame, look at the camera, then blink naturally.
+        Camera video is processed on this device only and is never uploaded or saved. Keep one face centered, look at the camera, and blink naturally three times.
       </p>
     </div>
   );

@@ -456,16 +456,131 @@ const challengeRateLimit = rateLimit({
 });
 staffAttendancePublicRoutes.use(challengeRateLimit);
 
-const lookupChallenge = async (token) => {
+const lookupChallenge = async (token, actions = ['clock-in', 'clock-out']) => {
   const tokenHash = hashAttendanceChallengeToken(token);
   if (!tokenHash) return null;
   return StaffAttendanceChallenge.findOne({
     tokenHash,
+    action: { $in: actions },
     usedAt: null,
     expiresAt: { $gt: new Date() },
     failedAttempts: { $lt: 5 },
   }).lean();
 };
+
+staffAttendancePublicRoutes.post('/face-registration/preview', async (request, response) => {
+  const challenge = await lookupChallenge(request.body?.token, ['face-registration']);
+  if (!challenge) {
+    response.status(410).json({ message: 'This face-registration QR is expired or has already been used.' });
+    return;
+  }
+  const person = await findDirectoryPerson({
+    entityType: challenge.entityType,
+    entityId: challenge.entityId,
+  });
+  if (!person) {
+    response.status(404).json({ message: 'The staff profile linked to this QR is no longer available.' });
+    return;
+  }
+  response.set('Cache-Control', 'no-store');
+  response.json({
+    displayName: person.displayName,
+    role: challenge.entityType,
+    expiresAt: challenge.expiresAt,
+  });
+});
+
+staffAttendancePublicRoutes.post(
+  '/face-registration/verify',
+  async (request, response, next) => {
+    const challenge = await lookupChallenge(request.body?.token, ['face-registration']);
+    if (!challenge) {
+      response.status(410).json({ message: 'This face-registration QR is expired or has already been used.' });
+      return;
+    }
+    request.faceRegistrationChallenge = challenge;
+    next();
+  },
+  async (request, response) => {
+    const challenge = request.faceRegistrationChallenge;
+    if (request.body?.consent !== true) {
+      response.status(400).json({ message: 'Staff consent is required before face registration.' });
+      return;
+    }
+    const descriptor = normalizeFaceDescriptor(request.body?.descriptor);
+    if (!descriptor) {
+      response.status(400).json({ message: 'A valid face scan is required. Please try again.' });
+      return;
+    }
+    if (!Number.isInteger(Number(request.body?.blinkCount)) || Number(request.body.blinkCount) < 3) {
+      response.status(400).json({ message: 'Face registration requires at least three detected blinks.' });
+      return;
+    }
+    if (!isFaceTemplateEncryptionConfigured()) {
+      response.status(503).json({ message: 'Face attendance is not configured. Contact the administrator.' });
+      return;
+    }
+
+    const person = await findDirectoryPerson({
+      entityType: challenge.entityType,
+      entityId: challenge.entityId,
+    });
+    if (!person) {
+      response.status(404).json({ message: 'The staff profile linked to this QR is no longer available.' });
+      return;
+    }
+    const existing = await StaffFaceTemplate.findOne({
+      entityType: person.entityType,
+      entityId: person.entityId,
+    }).select('_id').lean();
+    if (existing) {
+      response.status(409).json({
+        message: 'This staff member already has a face registration. Revoke it before registering again.',
+      });
+      return;
+    }
+
+    const now = new Date();
+    const claimedChallenge = await StaffAttendanceChallenge.findOneAndUpdate(
+      {
+        _id: challenge._id,
+        action: 'face-registration',
+        usedAt: null,
+        expiresAt: { $gt: now },
+        failedAttempts: { $lt: 5 },
+      },
+      { $set: { usedAt: now } },
+      { new: true }
+    ).lean();
+    if (!claimedChallenge) {
+      response.status(410).json({ message: 'This face-registration QR is expired or has already been used.' });
+      return;
+    }
+
+    try {
+      await StaffFaceTemplate.create({
+        ...person,
+        ...encryptFaceDescriptor(descriptor),
+        consentAt: now,
+        consentVersion: 'staff-face-attendance-v1',
+        enrolledBy: challenge.issuedBy,
+        isActive: true,
+      });
+    } catch (error) {
+      if (error?.code !== 11000) throw error;
+      response.status(409).json({
+        message: 'This staff member already has a face registration. Refresh the staff list and try again.',
+      });
+      return;
+    }
+
+    emitRealtimeInvalidation(eventName, ['admin', 'clerk']);
+    response.status(201).json({
+      message: 'Face registered securely. No photo or video was stored.',
+      displayName: person.displayName,
+    });
+  }
+);
 
 staffAttendancePublicRoutes.post('/preview', async (request, response) => {
   const challenge = await lookupChallenge(request.body?.token);
@@ -874,6 +989,64 @@ router.get('/directory', requireRole('admin', 'clerk', 'teacher'), async (reques
     );
 
   response.json({ rows });
+});
+
+router.post('/face-registration-challenges', requireRole('admin', 'clerk'), async (request, response) => {
+  if (!isFaceTemplateEncryptionConfigured()) {
+    response.status(503).json({ message: 'Face attendance is not configured. Contact the administrator.' });
+    return;
+  }
+  const entityType = clean(request.body?.entityType).toLowerCase();
+  const entityId = upper(request.body?.entityId);
+  if (!['teacher', 'clerk', 'employee'].includes(entityType) || !entityId) {
+    response.status(400).json({ message: 'A valid staff type and ID are required.' });
+    return;
+  }
+  const person = await findDirectoryPerson({ entityType, entityId });
+  if (!person) {
+    response.status(404).json({ message: 'The selected staff profile was not found.' });
+    return;
+  }
+  const template = await StaffFaceTemplate.findOne({
+    entityType,
+    entityId: person.entityId,
+    isActive: true,
+  }).select('_id').lean();
+  if (template) {
+    response.status(409).json({
+      message: 'This staff member already has a face registration. Revoke it before registering again.',
+    });
+    return;
+  }
+
+  const token = createAttendanceChallengeToken();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 60 * 1000);
+  await StaffAttendanceChallenge.updateMany(
+    {
+      entityType,
+      entityId: person.entityId,
+      action: 'face-registration',
+      usedAt: null,
+      expiresAt: { $gt: now },
+    },
+    { $set: { usedAt: now } }
+  );
+  await StaffAttendanceChallenge.create({
+    tokenHash: hashAttendanceChallengeToken(token),
+    entityType,
+    entityId: person.entityId,
+    action: 'face-registration',
+    issuedBy: request.auth.username,
+    expiresAt,
+  });
+  response.set('Cache-Control', 'no-store');
+  response.status(201).json({
+    token,
+    expiresAt,
+    displayName: person.displayName,
+    role: entityType,
+  });
 });
 
 router.get('/face-templates', requireRole('admin', 'clerk'), async (_request, response) => {

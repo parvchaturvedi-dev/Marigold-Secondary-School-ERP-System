@@ -69,18 +69,17 @@ export default function FeesScreen({ user }) {
   const [error, setError] = useState("");
   const [activeAdmission, setActiveAdmission] = useState("");
 
-  const profiles = useMemo(
-    () => (Array.isArray(user?.studentProfiles) ? user.studentProfiles : []),
-    [user?.studentProfiles]
-  );
+  const profiles = Array.isArray(user?.studentProfiles) ? user.studentProfiles : [];
 
-  const defaultAdmission = useMemo(() => {
-    const active = user?.activeStudent || profiles[0] || {};
-    return normalize(active.admissionNumber || active.id || "");
-  }, [profiles, user?.activeStudent]);
+  const activeProfile = user?.activeStudent || profiles[0] || {};
+  const defaultAdmission = normalize(activeProfile.admissionNumber || activeProfile.id || "");
 
   const load = useCallback(async ({ isRefresh = false } = {}) => {
-    isRefresh ? setRefreshing(true) : setLoading(true);
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setError("");
     try {
       const payload = await fetchMyFees();
@@ -89,29 +88,35 @@ export default function FeesScreen({ user }) {
     } catch (err) {
       setError(err.message || "Failed to load fee details.");
     } finally {
-      isRefresh ? setRefreshing(false) : setLoading(false);
+      if (isRefresh) {
+        setRefreshing(false);
+      } else {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   useEffect(() => onRealtimeEvent((event) => {
     if (matchesRealtimeModule(event, "fees")) load({ isRefresh: true });
   }), [load]);
 
-  useEffect(() => {
-    if (!activeAdmission && defaultAdmission) {
-      setActiveAdmission(defaultAdmission);
-    }
-  }, [activeAdmission, defaultAdmission]);
+  const selectedAdmission = activeAdmission || defaultAdmission;
 
   const activeStudent = useMemo(() => {
     if (!students.length) return null;
-    const match = students.find((student) => normalize(student.admissionNumber) === activeAdmission);
+    const match = students.find((student) => normalize(student.admissionNumber) === selectedAdmission);
     return match || students[0];
-  }, [activeAdmission, students]);
+  }, [selectedAdmission, students]);
 
   const showSiblingSwitcher = profiles.length > 1 && students.length > 1;
 

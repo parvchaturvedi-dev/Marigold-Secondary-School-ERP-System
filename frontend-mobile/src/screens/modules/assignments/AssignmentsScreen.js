@@ -160,7 +160,13 @@ export default function AssignmentsScreen({ user }) {
   }, [user]);
 
   useEffect(() => {
-    loadAssignments();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadAssignments();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadAssignments]);
 
   useEffect(() => onRealtimeEvent((event) => {

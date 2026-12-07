@@ -58,8 +58,11 @@ export function AuthProvider({ children }) {
   const lastSessionRefreshRef = useRef(0);
   const sessionRefreshInFlightRef = useRef(false);
   const userRef = useRef(user);
-  userRef.current = user;
   const isMaintenanceRestrictedRole = ["teacher", "clerk", "student"].includes(user?.role);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   function openNotificationInbox(role) {
     setSelectedModule("Notifications");
@@ -306,6 +309,7 @@ export function AuthProvider({ children }) {
       pendingLinkRef.current = page;
       return;
     }
+    pendingLinkRef.current = null;
     if (page === "Dashboard") {
       goHome();
       return;
@@ -327,16 +331,16 @@ export function AuthProvider({ children }) {
   // Keep a live ref so the push-tap listener (registered once) always routes with
   // the current user/role instead of a stale closure.
   const openTargetRef = useRef(openNotificationTarget);
-  openTargetRef.current = openNotificationTarget;
+  useEffect(() => {
+    openTargetRef.current = openNotificationTarget;
+  });
 
   // Route a notification tap that arrived before the session was ready, once the
   // user is hydrated.
   const pendingLinkRef = useRef(null);
   useEffect(() => {
     if (user && pendingLinkRef.current) {
-      const page = pendingLinkRef.current;
-      pendingLinkRef.current = null;
-      openTargetRef.current(page);
+      openTargetRef.current(pendingLinkRef.current);
     }
   }, [user]);
 

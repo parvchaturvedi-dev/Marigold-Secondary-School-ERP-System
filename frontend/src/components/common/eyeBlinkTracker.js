@@ -4,30 +4,53 @@ const median = (values) => {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 
+const BASELINE_FRAME_COUNT = 8;
+const MIN_OPEN_EYE_RATIO = 0.12;
+const CLOSED_EYE_RATIO = 0.68;
+const OPEN_EYE_RATIO = 0.82;
+const MIN_BLINK_DURATION_MS = 55;
+const MAX_BLINK_DURATION_MS = 900;
+const MAX_FRAME_GAP_MS = 1500;
+
 export const createEyeBlinkTracker = () => {
-  let baselineSamples = [];
-  let openBaseline = null;
+  const leftBaselineSamples = [];
+  const rightBaselineSamples = [];
+  let leftOpenBaseline = null;
+  let rightOpenBaseline = null;
   let closedAt = null;
+  let previousFrameAt = null;
   let blinkCount = 0;
 
   return {
     update(leftRatio, rightRatio, timestamp) {
       if (![leftRatio, rightRatio, timestamp].every(Number.isFinite)) return blinkCount;
+      if (previousFrameAt !== null && timestamp - previousFrameAt > MAX_FRAME_GAP_MS) {
+        closedAt = null;
+      }
+      previousFrameAt = timestamp;
 
-      const average = (leftRatio + rightRatio) / 2;
-      if (openBaseline === null) {
-        if (leftRatio > 0.12 && rightRatio > 0.12) {
-          baselineSamples.push(average);
-          if (baselineSamples.length >= 6) {
-            openBaseline = median(baselineSamples.slice(-12));
+      if (leftOpenBaseline === null || rightOpenBaseline === null) {
+        if (leftRatio > MIN_OPEN_EYE_RATIO && rightRatio > MIN_OPEN_EYE_RATIO) {
+          leftBaselineSamples.push(leftRatio);
+          rightBaselineSamples.push(rightRatio);
+          if (leftBaselineSamples.length > 12) leftBaselineSamples.shift();
+          if (rightBaselineSamples.length > 12) rightBaselineSamples.shift();
+          if (leftBaselineSamples.length >= BASELINE_FRAME_COUNT) {
+            leftOpenBaseline = median(leftBaselineSamples);
+            rightOpenBaseline = median(rightBaselineSamples);
           }
         }
         return blinkCount;
       }
 
-      const closedThreshold = openBaseline * 0.7;
-      const openThreshold = openBaseline * 0.84;
-      if (leftRatio < closedThreshold && rightRatio < closedThreshold) {
+      const eyesClosed =
+        leftRatio < leftOpenBaseline * CLOSED_EYE_RATIO &&
+        rightRatio < rightOpenBaseline * CLOSED_EYE_RATIO;
+      const eyesOpen =
+        leftRatio > leftOpenBaseline * OPEN_EYE_RATIO &&
+        rightRatio > rightOpenBaseline * OPEN_EYE_RATIO;
+
+      if (eyesClosed) {
         if (closedAt === null) closedAt = timestamp;
         return blinkCount;
       }
@@ -35,18 +58,18 @@ export const createEyeBlinkTracker = () => {
       if (closedAt !== null) {
         const closedDuration = timestamp - closedAt;
         if (
-          leftRatio > openThreshold &&
-          rightRatio > openThreshold &&
-          closedDuration >= 40 &&
-          closedDuration <= 900
+          eyesOpen &&
+          closedDuration >= MIN_BLINK_DURATION_MS &&
+          closedDuration <= MAX_BLINK_DURATION_MS
         ) {
           blinkCount += 1;
         }
         closedAt = null;
       }
 
-      if (leftRatio > openThreshold && rightRatio > openThreshold) {
-        openBaseline = openBaseline * 0.97 + average * 0.03;
+      if (eyesOpen) {
+        leftOpenBaseline = leftOpenBaseline * 0.995 + leftRatio * 0.005;
+        rightOpenBaseline = rightOpenBaseline * 0.995 + rightRatio * 0.005;
       }
       return blinkCount;
     },

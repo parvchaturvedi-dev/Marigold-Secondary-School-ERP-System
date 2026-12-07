@@ -20,7 +20,7 @@ const staffAttendanceChallengeSchema = new mongoose.Schema(
     },
     action: {
       type: String,
-      enum: ['clock-in', 'clock-out'],
+      enum: ['clock-in', 'clock-out', 'face-registration'],
       required: true,
     },
     issuedBy: {

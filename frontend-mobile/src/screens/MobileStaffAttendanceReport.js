@@ -250,9 +250,13 @@ function StaffReportView({ staff, onBack }) {
 
   useEffect(() => {
     let active = true;
-    setState({ loading: true, error: "", report: null });
-    setSelectedMonth(null);
-    apiRequest(reportEndpoint({ entityId: staff.entityId }))
+    Promise.resolve()
+      .then(() => {
+        if (!active) return null;
+        setState({ loading: true, error: "", report: null });
+        setSelectedMonth(null);
+        return apiRequest(reportEndpoint({ entityId: staff.entityId }));
+      })
       .then((report) => {
         if (!active) return;
         setState({ loading: false, error: "", report });

@@ -34,8 +34,9 @@ const ROLE_FILTERS = [
 export default function UsersManagementScreen() {
   const { palette } = useTheme();
   const banner = useBanner();
-  const [users, setUsers] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const cachedUsers = Array.isArray(globalThis.__mgpsUsersCache) ? globalThis.__mgpsUsersCache : [];
+  const [users, setUsers] = useState(cachedUsers);
+  const [loading, setLoading] = useState(!cachedUsers.length);
   const [roleFilter, setRoleFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,14 +57,14 @@ export default function UsersManagementScreen() {
     }
   }, [banner]);
 
-  // Show cached users instantly on the very first render.
   useEffect(() => {
-    const cached = globalThis.__mgpsUsersCache;
-    if (Array.isArray(cached) && cached.length) {
-      setUsers(cached);
-      setLoading(false);
-    }
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   useEffect(() => onRealtimeEvent((event) => {

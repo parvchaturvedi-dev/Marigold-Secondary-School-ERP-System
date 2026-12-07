@@ -51,7 +51,13 @@ export default function TimetableScreen() {
   }, [canEdit, date, selectedClass]);
 
   useEffect(() => {
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   useEffect(() => onRealtimeEvent((event) => {

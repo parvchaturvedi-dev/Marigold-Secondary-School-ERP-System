@@ -568,7 +568,13 @@ export function useModuleState(namespace) {
   }, [namespace]);
 
   useEffect(() => {
-    reload({ force: false });
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) reload({ force: false });
+    });
+    return () => {
+      active = false;
+    };
   }, [namespace, reload]);
 
   // Live-refresh on backend broadcasts, throttled so we don't stampede reloads.

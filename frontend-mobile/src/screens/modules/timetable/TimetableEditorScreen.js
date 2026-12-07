@@ -90,7 +90,13 @@ export default function TimetableEditorScreen({ user }) {
   }, [banner]);
 
   useEffect(() => {
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   useEffect(() => onRealtimeEvent((event) => {
@@ -105,11 +111,18 @@ export default function TimetableEditorScreen({ user }) {
   // Keep the active class picker pointed at a valid column.
   useEffect(() => {
     const cols = draft.classes || [];
-    if (!cols.length) {
-      if (activeClass) setActiveClass("");
-      return;
-    }
-    if (!cols.includes(activeClass)) setActiveClass(cols[0]);
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      if (!cols.length) {
+        if (activeClass) setActiveClass("");
+      } else if (!cols.includes(activeClass)) {
+        setActiveClass(cols[0]);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [draft.classes, activeClass]);
 
   const isOverride = draft.mode === "override";

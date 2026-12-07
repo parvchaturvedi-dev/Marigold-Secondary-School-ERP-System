@@ -45,6 +45,7 @@ import {
 } from "./modules/shared/formKit";
 import { useTheme } from "../theme/ThemeContext";
 import MobileStaffAttendanceReport from "./MobileStaffAttendanceReport";
+import FaceRegistrationQrScanner from "./FaceRegistrationQrScanner";
 
 // Weekly-off toggles map day labels to JS getDay() weekday numbers (0 = Sunday).
 const WEEKDAYS = [
@@ -125,7 +126,7 @@ async function getLocation() {
 }
 
 export default function AttendanceScreen({ role, onBack }) {
-  const { user } = useAuth();
+  const { user, goBack } = useAuth();
   const clockBanner = useBanner();
   const settingsBanner = useBanner();
   const isSelfClockRole = ["clerk", "teacher", "employee"].includes(role);
@@ -153,6 +154,8 @@ export default function AttendanceScreen({ role, onBack }) {
   const isTeacher = role === "teacher";
   const isStudent = role === "student";
   const isEmployee = role === "employee";
+  const isStaffClockRole = isSelfClockRole;
+  const [faceRegistrationScannerOpen, setFaceRegistrationScannerOpen] = useState(false);
   const teacherClass = normalize(user?.assignedClassTeacherFor || user?.teacherProfile?.assignedClassTeacherFor);
   const canEditStudents = isAdmin || isClerk || (isTeacher && Boolean(teacherClass));
 
@@ -569,7 +572,11 @@ export default function AttendanceScreen({ role, onBack }) {
     return (
       <View style={{ flex: 1 }}>
         <AuroraBackground />
-        <AttendanceHeader onBack={onBack} />
+        <AttendanceHeader
+          onBack={onBack || (isStaffClockRole ? goBack : null)}
+          showFaceScanner={isStaffClockRole}
+          onScanFaceRegistration={() => setFaceRegistrationScannerOpen(true)}
+        />
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <ActivityIndicator color={colors.primaryDark} size="large" />
         </View>
@@ -580,7 +587,11 @@ export default function AttendanceScreen({ role, onBack }) {
   return (
     <View style={{ flex: 1 }}>
       <AuroraBackground />
-      <AttendanceHeader onBack={onBack} />
+      <AttendanceHeader
+        onBack={onBack || (isStaffClockRole ? goBack : null)}
+        showFaceScanner={isStaffClockRole}
+        onScanFaceRegistration={() => setFaceRegistrationScannerOpen(true)}
+      />
       <ScrollView
         refreshControl={<RefreshControl refreshing={loading} onRefresh={load} />}
         contentContainerStyle={{ padding: 16, paddingBottom: canEditStudents && registerTabActive ? 112 : 28 }}
@@ -697,12 +708,22 @@ export default function AttendanceScreen({ role, onBack }) {
           <ActionButton label="Save" color="#16A34A" onPress={handleSaveRegister} disabled={saving} />
         </View>
       )}
+      {isStaffClockRole && (
+        <FaceRegistrationQrScanner
+          visible={faceRegistrationScannerOpen}
+          onClose={() => setFaceRegistrationScannerOpen(false)}
+          onCompleted={(displayName) => {
+            setFaceRegistrationScannerOpen(false);
+            Alert.alert("Face registration", `${displayName}'s face was registered securely.`);
+          }}
+        />
+      )}
     </View>
   );
 }
 
-function AttendanceHeader({ onBack }) {
-  if (!onBack) return <PageHeader title="Attendance" />;
+function AttendanceHeader({ onBack, showFaceScanner = false, onScanFaceRegistration }) {
+  if (!onBack && !showFaceScanner) return <PageHeader title="Attendance" />;
   return (
     <View
       style={{
@@ -719,8 +740,12 @@ function AttendanceHeader({ onBack }) {
         <Ionicons name="arrow-back" size={22} color={colors.primary} />
       </TouchableOpacity>
       <Text style={{ fontSize: 18, fontWeight: "900", color: "#0F172A" }}>Attendance</Text>
-      <TouchableOpacity onPress={onBack} style={styles.headerButton}>
-        <Ionicons name="home" size={22} color={colors.primary} />
+      <TouchableOpacity
+        onPress={showFaceScanner ? onScanFaceRegistration : onBack}
+        accessibilityLabel={showFaceScanner ? "Scan face registration QR" : "Go home"}
+        style={styles.headerButton}
+      >
+        <Ionicons name={showFaceScanner ? "qr-code-outline" : "home"} size={22} color={colors.primary} />
       </TouchableOpacity>
     </View>
   );

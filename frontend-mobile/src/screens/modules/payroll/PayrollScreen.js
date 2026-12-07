@@ -307,7 +307,13 @@ function EmployeePayrollScreen({ role }) {
   }, []);
 
   useEffect(() => {
-    loadPayroll();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadPayroll();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadPayroll]);
 
   useEffect(() => onRealtimeEvent((event) => {

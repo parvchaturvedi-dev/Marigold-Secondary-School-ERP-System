@@ -4,7 +4,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Alert, BackHandler, Image, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import * as XLSX from "@e965/xlsx";
 import { Ionicons } from "@expo/vector-icons";
 

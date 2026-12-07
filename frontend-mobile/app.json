@@ -58,7 +58,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow MGHUB to scan staff attendance QR codes.",
+          "cameraPermission": "Allow MGHUB to scan QR codes and register staff face attendance.",
           "recordAudioAndroid": false
         }
       ],

@@ -50,7 +50,7 @@ function Navigator() {
   const lastBackPress = useRef(0);
   const [authStage, setAuthStage] = useState("splash");
   const [previousScreen, setPreviousScreen] = useState(screen);
-  const slideAnim = useRef(new Animated.Value(0)).current;
+  const [slideAnim] = useState(() => new Animated.Value(0));
   const { width } = useWindowDimensions();
 
   if (screen !== previousScreen) {

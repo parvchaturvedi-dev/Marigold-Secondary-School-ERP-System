@@ -239,7 +239,11 @@ export default function ExaminationsScreen({ rows, user }) {
 
   const load = useCallback(async ({ isRefresh = false } = {}) => {
     if (!shouldFetch) return;
-    isRefresh ? setRefreshing(true) : setLoading(true);
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setError("");
     try {
       const data = await apiRequest("/examinations/state");
@@ -247,17 +251,28 @@ export default function ExaminationsScreen({ rows, user }) {
     } catch (err) {
       setError(err.message || "Could not load examination records.");
     } finally {
-      isRefresh ? setRefreshing(false) : setLoading(false);
+      if (isRefresh) {
+        setRefreshing(false);
+      } else {
+        setLoading(false);
+      }
     }
   }, [shouldFetch]);
 
   useEffect(() => {
-    if (rows) {
-      setState(normalizeState(rows));
-      setLoading(false);
-      return;
-    }
-    load();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (!active) return;
+      if (rows) {
+        setState(normalizeState(rows));
+        setLoading(false);
+        return;
+      }
+      load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load, rows]);
 
   useEffect(() => onRealtimeEvent((event) => {

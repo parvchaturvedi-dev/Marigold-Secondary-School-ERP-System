@@ -635,9 +635,17 @@ function ClassDetailView({
       ? getTeacherName(initialClassTeacher)
       : classContext.classTeacherName || classContext.teacher || "N/A",
   });
-  const [assignedSubjects, setAssignedSubjects] = useState(
-    persistedSubjectNames.length ? persistedSubjectNames : classContext.subjects || []
-  );
+  const subjectSource = persistedSubjectNames.length
+    ? persistedSubjectNames
+    : classContext.subjects || persistedSubjectNames;
+  const [subjectSelection, setSubjectSelection] = useState({
+    source: subjectSource,
+    value: subjectSource,
+  });
+  const assignedSubjects = subjectSelection.source === subjectSource
+    ? subjectSelection.value
+    : subjectSource;
+  const setAssignedSubjects = (value) => setSubjectSelection({ source: subjectSource, value });
   const [teacherPickerOpen, setTeacherPickerOpen] = useState(false);
   const [subjectPickerOpen, setSubjectPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -659,11 +667,13 @@ function ClassDetailView({
   }, [classContext.name]);
 
   useEffect(() => {
-    if (persistedSubjectNames.length) setAssignedSubjects(persistedSubjectNames);
-  }, [persistedSubjectNames]);
-
-  useEffect(() => {
-    loadBoardFlag();
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) loadBoardFlag();
+    });
+    return () => {
+      active = false;
+    };
   }, [loadBoardFlag]);
 
   // ---- Toggle board-class status (optimistic, reverts on failure) ----------

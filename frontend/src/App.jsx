@@ -31,6 +31,9 @@ import { portalRoutes } from './routes/portalRoutes';
 const StaffAttendanceVerificationPage = React.lazy(
   () => import('./pages/common/StaffAttendanceVerification')
 );
+const StaffFaceRegistrationVerificationPage = React.lazy(
+  () => import('./pages/common/StaffFaceRegistrationVerification')
+);
 
 const portalLayouts = {
   admin: AdminLayout,
@@ -522,6 +525,14 @@ function AppRoutes() {
         element={(
           <Suspense fallback={<div className="p-6 text-center text-sm font-bold text-slate-600">Loading verification...</div>}>
             <StaffAttendanceVerificationPage />
+          </Suspense>
+        )}
+      />
+      <Route
+        path="/staff-face-registration"
+        element={(
+          <Suspense fallback={<div className="p-6 text-center text-sm font-bold text-slate-600">Loading face registration...</div>}>
+            <StaffFaceRegistrationVerificationPage />
           </Suspense>
         )}
       />
