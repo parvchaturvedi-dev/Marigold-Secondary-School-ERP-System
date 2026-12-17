@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -45,6 +45,7 @@ const getInitialPassword = (user = {}) =>
   user.initialPassword || 'Password not available';
 
 const UsersManagement = ({ session }) => {
+  const canResetPasswords = session?.role === 'admin';
   const [users, setUsers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -55,10 +56,15 @@ const UsersManagement = ({ session }) => {
   const [revealedPasswords, setRevealedPasswords] = useState({});
   const [isSendingCredentials, setIsSendingCredentials] = useState({});
   const [isSendingAllCredentials, setIsSendingAllCredentials] = useState(false);
+  const [resetPassword, setResetPassword] = useState('');
+  const [isResetPasswordConfigured, setIsResetPasswordConfigured] = useState(false);
+  const [isSavingResetPassword, setIsSavingResetPassword] = useState(false);
+  const [isResettingAllPasswords, setIsResettingAllPasswords] = useState(false);
+  const [resettingUsers, setResettingUsers] = useState({});
   const [successMessage, setSuccessMessage] = useState('');
   const [editingUser, setEditingUser] = useState(null);
 
-  const loadUsers = async () => {
+  const loadUsers = useCallback(async () => {
     setIsLoading(true);
     setError('');
     setSuccessMessage('');
@@ -66,19 +72,27 @@ const UsersManagement = ({ session }) => {
     try {
       const payload = await apiFetch('/auth/users');
       setUsers(Array.isArray(payload) ? payload : []);
+      if (canResetPasswords) {
+        const resetConfig = await apiFetch('/auth/users/reset-password-config');
+        setIsResetPasswordConfigured(Boolean(resetConfig.configured));
+      }
     } catch (loadError) {
       setError(loadError.message);
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [canResetPasswords]);
 
   useEffect(() => {
     let isMounted = true;
 
     apiFetch('/auth/users')
-      .then((payload) => {
+      .then(async (payload) => {
         if (isMounted) setUsers(payload);
+        if (isMounted && canResetPasswords) {
+          const resetConfig = await apiFetch('/auth/users/reset-password-config');
+          setIsResetPasswordConfigured(Boolean(resetConfig.configured));
+        }
       })
       .catch((loadError) => {
         if (isMounted) setError(loadError.message);
@@ -94,7 +108,7 @@ const UsersManagement = ({ session }) => {
       isMounted = false;
       unsubscribe();
     };
-  }, []);
+  }, [canResetPasswords, loadUsers]);
 
   const requestPasswordOtp = async (user) => {
     const email = getEmailForUser(user);
@@ -165,6 +179,72 @@ const UsersManagement = ({ session }) => {
       setError(sendError.message);
     } finally {
       setIsSendingAllCredentials(false);
+    }
+  };
+
+  const saveResetPassword = async (event) => {
+    event.preventDefault();
+    setError('');
+    setSuccessMessage('');
+    setIsSavingResetPassword(true);
+    try {
+      const payload = await apiFetch('/auth/users/reset-password-config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: resetPassword }),
+      });
+      setResetPassword('');
+      setIsResetPasswordConfigured(Boolean(payload.configured));
+      setSuccessMessage(payload.message || 'Reset password saved.');
+    } catch (saveError) {
+      setError(saveError.message);
+    } finally {
+      setIsSavingResetPassword(false);
+    }
+  };
+
+  const resetPasswordForUser = async (user) => {
+    if (!isResetPasswordConfigured) {
+      setError('Save a reset password before resetting user accounts.');
+      return;
+    }
+    if (!window.confirm(`Reset ${user.username}'s password to the saved admin reset password?`)) return;
+
+    setError('');
+    setSuccessMessage('');
+    setResettingUsers((current) => ({ ...current, [user.username]: true }));
+    try {
+      const payload = await apiFetch(`/auth/users/${encodeURIComponent(user.username)}/reset-password`, {
+        method: 'POST',
+      });
+      setSuccessMessage(payload.message || `Password reset for ${user.username}.`);
+    } catch (resetError) {
+      setError(resetError.message);
+    } finally {
+      setResettingUsers((current) => ({ ...current, [user.username]: false }));
+    }
+  };
+
+  const resetPasswordsForAll = async () => {
+    if (!isResetPasswordConfigured) {
+      setError('Save a reset password before resetting user accounts.');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Reset passwords for all ${users.length} user accounts, including inactive accounts and admins?`
+    );
+    if (!confirmed) return;
+
+    setError('');
+    setSuccessMessage('');
+    setIsResettingAllPasswords(true);
+    try {
+      const payload = await apiFetch('/auth/users/reset-password-all', { method: 'POST' });
+      setSuccessMessage(payload.message || `Password reset for ${payload.usersReset} user accounts.`);
+    } catch (resetError) {
+      setError(resetError.message);
+    } finally {
+      setIsResettingAllPasswords(false);
     }
   };
 
@@ -240,7 +320,7 @@ const UsersManagement = ({ session }) => {
         window.removeEventListener(`mgps-erp-module-state:${namespace}`, refreshGeneratedUsers);
       });
     };
-  }, []);
+  }, [loadUsers]);
 
   const filteredUsers = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
@@ -329,6 +409,47 @@ const UsersManagement = ({ session }) => {
           </button>
         ))}
       </div>
+
+      {canResetPasswords && <form onSubmit={saveResetPassword} className="glass-card rounded-2xl p-4">
+        <div className="flex flex-col lg:flex-row lg:items-end gap-3">
+          <label className="flex-1 space-y-1 text-xs font-bold text-slate-700">
+            <span>Admin reset password (minimum 8 characters)</span>
+            <input
+              type="password"
+              value={resetPassword}
+              onChange={(event) => setResetPassword(event.target.value)}
+              minLength={8}
+              maxLength={128}
+              autoComplete="new-password"
+              className="w-full rounded-lg bg-white/70 border border-white/80 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 outline-none px-3 py-2 font-mono"
+              placeholder="Set the password to use when resetting accounts"
+              required
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={isSavingResetPassword}
+            className="btn-ghost inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-black disabled:opacity-60"
+          >
+            <Save className="w-4 h-4" />
+            {isSavingResetPassword ? 'Saving...' : 'Save Reset Password'}
+          </button>
+          <button
+            type="button"
+            onClick={resetPasswordsForAll}
+            disabled={!isResetPasswordConfigured || isResettingAllPasswords || !users.length}
+            className="btn-primary inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-black disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 ${isResettingAllPasswords ? 'animate-spin' : ''}`} />
+            {isResettingAllPasswords ? 'Resetting...' : 'Reset Passwords for All'}
+          </button>
+        </div>
+        <p className="mt-2 text-[11px] font-semibold text-slate-500">
+          {isResetPasswordConfigured
+            ? 'A reset password is saved. The password itself is not displayed.'
+            : 'No reset password saved. Save one before using the reset buttons.'}
+        </p>
+      </form>}
 
       <div className="glass-card rounded-3xl overflow-hidden">
         <div className="p-4 border-b border-slate-100/80 flex flex-col md:flex-row md:items-center gap-3">
@@ -455,6 +576,18 @@ const UsersManagement = ({ session }) => {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex justify-end gap-2">
+                          {canResetPasswords && (
+                            <button
+                              type="button"
+                              onClick={() => resetPasswordForUser(user)}
+                              disabled={!isResetPasswordConfigured || resettingUsers[user.username] || isResettingAllPasswords}
+                              className="btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-2 text-[10px] font-black disabled:opacity-50"
+                              title="Reset password to the saved admin reset password"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${resettingUsers[user.username] ? 'animate-spin' : ''}`} />
+                              {resettingUsers[user.username] ? 'Resetting...' : 'Reset Password'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => startEditUser(user)}

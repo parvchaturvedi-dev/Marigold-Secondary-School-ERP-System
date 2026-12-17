@@ -83,6 +83,12 @@ export const createInitialPassword = () => randomBytes(32).toString('base64url')
 
 const isLegacyDefaultPassword = (username, password) => password === `${username}@MGPS`;
 
+export const hasUserSetPassword = (user) =>
+  Boolean(user) &&
+  (user.profile?.passwordChanged === true ||
+    user.profile?.initialPassword === '' ||
+    typeof user.profile?.initialPassword !== 'string');
+
 const getStateValue = async (namespace, fallback) => {
   const record = await ModuleState.findOne({ namespace }).lean();
   return record?.value ?? fallback;
@@ -129,9 +135,7 @@ const upsertGeneratedUser = async ({ username, role, displayName, profile, isAct
   // If the user has ALREADY set their own password, never regenerate the initial
   // password or re-force a change — otherwise the "Change your password" gate
   // reappears on every identity sync (which runs on many admin actions).
-  const hasChangedPassword =
-    Boolean(existing) &&
-    (existing.profile?.passwordChanged === true || existing.profile?.initialPassword === '');
+  const hasChangedPassword = hasUserSetPassword(existing);
   const shouldRotateInitialPassword =
     !hasChangedPassword &&
     (!existing ||

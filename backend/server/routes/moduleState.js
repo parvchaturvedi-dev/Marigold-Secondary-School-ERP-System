@@ -16,6 +16,7 @@ const CLASS_INFO_NAMESPACES = new Set([
   'admin-teacher-management-list',
   'admin-class-management-classes',
 ]);
+const PRIVATE_NAMESPACES = new Set(['admin-user-password-reset-config']);
 
 const ensureMongo = (_request, response, next) => {
   if (!isMongoConnected()) {
@@ -29,6 +30,11 @@ const ensureMongo = (_request, response, next) => {
 };
 
 const guardSensitiveRead = (request, response, next) => {
+  if (PRIVATE_NAMESPACES.has(request.params.namespace)) {
+    response.status(404).json({ message: 'Data not found.' });
+    return;
+  }
+
   if (!getModuleStateReadableRoles(request.params.namespace).includes(request.auth?.role)) {
     response.status(403).json({ message: 'You do not have permission to read this data.' });
     return;
@@ -53,6 +59,11 @@ router.get('/:namespace', ensureMongo, guardSensitiveRead, async (request, respo
 // identity namespace also triggers user provisioning (syncIdentityUsersFromState),
 // so gating this closes the privilege-escalation / roster-corruption vectors.
 router.put('/:namespace', ensureMongo, requireRole('admin', 'clerk'), async (request, response) => {
+  if (PRIVATE_NAMESPACES.has(request.params.namespace)) {
+    response.status(404).json({ message: 'Data not found.' });
+    return;
+  }
+
   const record = await ModuleState.findOneAndUpdate(
     { namespace: request.params.namespace },
     { value: request.body.value ?? null },

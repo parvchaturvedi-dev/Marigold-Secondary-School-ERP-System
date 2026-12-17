@@ -3,6 +3,7 @@ import { randomInt } from 'crypto';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
 import User from '../models/User.js';
+import ModuleState from '../models/ModuleState.js';
 import { isMongoConnected } from '../db.js';
 import { optionalAuth, requireAuth, requireRole } from '../middleware/auth.js';
 import { createAuthToken } from '../utils/authToken.js';
@@ -48,6 +49,9 @@ const upload = multer({
 const passwordRevealOtps = new Map();
 const OTP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const OTP_TTL_MS = 5 * 60 * 1000;
+const USER_PASSWORD_RESET_NAMESPACE = 'admin-user-password-reset-config';
+const MIN_USER_RESET_PASSWORD_LENGTH = 8;
+const MAX_USER_RESET_PASSWORD_LENGTH = 128;
 
 const generatePasswordAccessOtp = () =>
   Array.from({ length: 8 }, () => OTP_ALPHABET[randomInt(0, OTP_ALPHABET.length)]).join('');
@@ -336,6 +340,98 @@ router.post('/login', loginLimiter, ensureMongo, async (request, response) => {
 
 router.get('/users', ensureMongo, requireAuth, requireRole('admin', 'clerk'), async (_request, response) => {
   response.json(await listIdentityUsers());
+});
+
+router.get('/users/reset-password-config', ensureMongo, requireAuth, requireRole('admin'), async (_request, response) => {
+  const record = await ModuleState.findOne({ namespace: USER_PASSWORD_RESET_NAMESPACE }).lean();
+  response.set('Cache-Control', 'no-store');
+  response.json({ configured: Boolean(record?.value?.passwordHash) });
+});
+
+router.put('/users/reset-password-config', ensureMongo, requireAuth, requireRole('admin'), async (request, response) => {
+  const password = String(request.body?.password ?? '');
+  if (password.length < MIN_USER_RESET_PASSWORD_LENGTH || password.length > MAX_USER_RESET_PASSWORD_LENGTH) {
+    response.status(400).json({
+      message: `Reset password must be between ${MIN_USER_RESET_PASSWORD_LENGTH} and ${MAX_USER_RESET_PASSWORD_LENGTH} characters.`,
+    });
+    return;
+  }
+
+  await ModuleState.findOneAndUpdate(
+    { namespace: USER_PASSWORD_RESET_NAMESPACE },
+    {
+      value: {
+        passwordHash: createPasswordHash(password),
+        updatedBy: request.auth.username,
+      },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  );
+  response.set('Cache-Control', 'no-store');
+  response.json({ configured: true, message: 'User reset password saved.' });
+});
+
+const loadUserResetPasswordHash = async () => {
+  const record = await ModuleState.findOne({ namespace: USER_PASSWORD_RESET_NAMESPACE }).lean();
+  const passwordHash = record?.value?.passwordHash;
+  return typeof passwordHash === 'string' && /^[a-f0-9]{32}:[a-f0-9]{128}$/i.test(passwordHash)
+    ? passwordHash
+    : '';
+};
+
+const resetUserPasswordFields = (passwordHash, adminUsername) => ({
+  passwordHash,
+  'profile.initialPassword': '',
+  'profile.forcePasswordChange': false,
+  'profile.passwordChanged': true,
+  'profile.passwordResetBy': adminUsername,
+  'profile.passwordResetAt': new Date(),
+});
+
+router.post('/users/reset-password-all', ensureMongo, requireAuth, requireRole('admin'), async (request, response) => {
+  const passwordHash = await loadUserResetPasswordHash();
+  if (!passwordHash) {
+    response.status(409).json({ message: 'Save a reset password before resetting user accounts.' });
+    return;
+  }
+
+  const result = await User.updateMany(
+    {},
+    { $set: resetUserPasswordFields(passwordHash, request.auth.username) }
+  );
+  response.set('Cache-Control', 'no-store');
+  response.json({
+    message: `Password reset for ${result.matchedCount} user accounts.`,
+    usersReset: result.matchedCount,
+  });
+});
+
+router.post('/users/:username/reset-password', ensureMongo, requireAuth, requireRole('admin'), async (request, response) => {
+  const username = String(request.params.username || '').trim().toUpperCase();
+  const user = await User.findOne({ username });
+  if (!user) {
+    response.status(404).json({ message: 'User not found.' });
+    return;
+  }
+
+  const passwordHash = await loadUserResetPasswordHash();
+  if (!passwordHash) {
+    response.status(409).json({ message: 'Save a reset password before resetting user accounts.' });
+    return;
+  }
+
+  Object.assign(user, { passwordHash });
+  user.profile = {
+    ...(user.profile || {}),
+    initialPassword: '',
+    forcePasswordChange: false,
+    passwordChanged: true,
+    passwordResetBy: request.auth.username,
+    passwordResetAt: new Date(),
+  };
+  await user.save();
+  response.set('Cache-Control', 'no-store');
+  response.json({ message: `Password reset for ${username}.` });
 });
 
 router.post('/users/admins', ensureMongo, requireAuth, requireRole('admin'), async (request, response) => {

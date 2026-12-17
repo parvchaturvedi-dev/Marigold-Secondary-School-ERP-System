@@ -84,6 +84,7 @@ export const PORTAL_GUIDE = `
 
 ### All user logins  (Sidebar → "Users Management")
 - Filter by role tabs ("All Users/Admin/Clerk/Teacher/Student") + search → row pencil (Edit) → change details or "New Password (optional)" (needs "Send OTP" + "Password OTP") → "Save Changes".
+- Set an admin reset password (minimum 8 characters) → "Save Reset Password"; then use "Reset Password" on a user or "Reset Passwords for All" (confirmation required). The reset password is saved as a hash and is not shown again.
 - Also: reveal password, "Send Credentials via Email", "Send Credentials to All". Synced non-admin users can only be activated/password-changed, not deleted.
 
 ## ATTENDANCE  (Sidebar → "Attendance", header "Admin Attendance Control Center")

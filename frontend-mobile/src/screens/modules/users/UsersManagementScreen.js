@@ -1,9 +1,10 @@
 // Users Management — directory of all identity users with password reveal,
 // credential emails and inline edit. Mirrors web Admin/UsersManagement.jsx.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { Alert, Text, View } from "react-native";
 
 import { apiRequest } from "../../../api/apiClient";
+import { useAuth } from "../../../auth/AuthContext";
 import { matchesRealtimeModule, onRealtimeEvent } from "../../../notifications/realtime";
 import { useTheme } from "../../../theme/ThemeContext";
 import {
@@ -32,6 +33,8 @@ const ROLE_FILTERS = [
 ];
 
 export default function UsersManagementScreen() {
+  const { user } = useAuth();
+  const canResetPasswords = user?.role === "admin";
   const { palette } = useTheme();
   const banner = useBanner();
   const cachedUsers = Array.isArray(globalThis.__mgpsUsersCache) ? globalThis.__mgpsUsersCache : [];
@@ -40,6 +43,11 @@ export default function UsersManagementScreen() {
   const [roleFilter, setRoleFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetPasswordConfigured, setResetPasswordConfigured] = useState(false);
+  const [savingResetPassword, setSavingResetPassword] = useState(false);
+  const [resettingAllPasswords, setResettingAllPasswords] = useState(false);
+  const [resettingUsers, setResettingUsers] = useState({});
   const [state, setState] = useState({}); // username -> {otpOpen, otp, password, editOpen, edit}
 
   const load = useCallback(async () => {
@@ -50,12 +58,16 @@ export default function UsersManagementScreen() {
       const list = Array.isArray(payload) ? payload : payload?.users || [];
       globalThis.__mgpsUsersCache = list;
       setUsers(list);
+      if (canResetPasswords) {
+        const resetConfig = await apiRequest("/auth/users/reset-password-config");
+        setResetPasswordConfigured(Boolean(resetConfig.configured));
+      }
     } catch (err) {
       banner.showError(err);
     } finally {
       setLoading(false);
     }
-  }, [banner]);
+  }, [banner, canResetPasswords]);
 
   useEffect(() => {
     let active = true;
@@ -102,6 +114,86 @@ export default function UsersManagementScreen() {
     } catch (err) {
       banner.showError(err);
     }
+  }
+
+  async function saveResetPassword() {
+    setSavingResetPassword(true);
+    banner.clear();
+    try {
+      const payload = await apiRequest("/auth/users/reset-password-config", {
+        method: "PUT",
+        body: JSON.stringify({ password: resetPassword }),
+      });
+      setResetPassword("");
+      setResetPasswordConfigured(Boolean(payload.configured));
+      banner.showSuccess(payload?.message || "Reset password saved.");
+    } catch (err) {
+      banner.showError(err);
+    } finally {
+      setSavingResetPassword(false);
+    }
+  }
+
+  async function resetPasswordForUser(u) {
+    if (!resetPasswordConfigured) {
+      banner.showError(new Error("Save a reset password before resetting user accounts."));
+      return;
+    }
+    setResettingUsers((current) => ({ ...current, [u.username]: true }));
+    banner.clear();
+    try {
+      const payload = await apiRequest(`/auth/users/${encodeURIComponent(u.username)}/reset-password`, {
+        method: "POST",
+      });
+      banner.showSuccess(payload?.message || `Password reset for ${u.username}.`);
+    } catch (err) {
+      banner.showError(err);
+    } finally {
+      setResettingUsers((current) => ({ ...current, [u.username]: false }));
+    }
+  }
+
+  async function resetPasswordsForAll() {
+    setResettingAllPasswords(true);
+    banner.clear();
+    try {
+      const payload = await apiRequest("/auth/users/reset-password-all", { method: "POST" });
+      banner.showSuccess(payload?.message || `Password reset for ${payload?.usersReset || 0} user accounts.`);
+    } catch (err) {
+      banner.showError(err);
+    } finally {
+      setResettingAllPasswords(false);
+    }
+  }
+
+  function confirmResetAllPasswords() {
+    if (!resetPasswordConfigured) {
+      banner.showError(new Error("Save a reset password before resetting user accounts."));
+      return;
+    }
+    Alert.alert(
+      "Reset all user passwords?",
+      `This changes the password for all ${users.length} accounts, including inactive users and admins.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Reset All", style: "destructive", onPress: resetPasswordsForAll },
+      ]
+    );
+  }
+
+  function confirmResetPasswordForUser(u) {
+    if (!resetPasswordConfigured) {
+      banner.showError(new Error("Save a reset password before resetting user accounts."));
+      return;
+    }
+    Alert.alert(
+      "Reset user password?",
+      `Set ${u.username}'s password to the saved admin reset password?`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Reset", style: "destructive", onPress: () => resetPasswordForUser(u) },
+      ]
+    );
   }
 
   async function requestOtp(u) {
@@ -163,6 +255,40 @@ export default function UsersManagementScreen() {
         <Segmented options={ROLE_FILTERS} value={roleFilter} onChange={setRoleFilter} />
         <View style={{ height: 12 }} />
         <PrimaryButton icon="mail-outline" label="Email Credentials To All" onPress={sendCredentialsAll} loading={busy} />
+        {canResetPasswords && (
+          <>
+            <Divider />
+            <TextField
+              label="Admin reset password (minimum 8 characters)"
+              value={resetPassword}
+              onChangeText={setResetPassword}
+              placeholder="Set a password for account resets"
+              secureTextEntry
+              autoCapitalize="none"
+              maxLength={128}
+            />
+            <PrimaryButton
+              icon="save-outline"
+              label="Save Reset Password"
+              onPress={saveResetPassword}
+              loading={savingResetPassword}
+              disabled={resetPassword.length < 8}
+            />
+            <View style={{ height: 8 }} />
+            <PrimaryButton
+              icon="key-outline"
+              label="Reset Passwords for All"
+              onPress={confirmResetAllPasswords}
+              loading={resettingAllPasswords}
+              disabled={!resetPasswordConfigured || !users.length}
+            />
+            <Text style={[styles.hint, { color: palette.inkSoft }]}>
+              {resetPasswordConfigured
+                ? "A reset password is saved. The password itself is not displayed."
+                : "Save a reset password before using the reset buttons."}
+            </Text>
+          </>
+        )}
       </Card>
 
       <SectionTitle right={<Text style={[styles.count, { color: palette.inkSoft, backgroundColor: palette.tile }]}>{filtered.length}</Text>}>Directory</SectionTitle>
@@ -218,6 +344,14 @@ export default function UsersManagementScreen() {
               <ButtonRow>
                 <SmallButton label="Reveal" icon="eye-outline" onPress={() => requestOtp(u)} />
                 <SmallButton label="Email Login" icon="mail-outline" onPress={() => sendCredentials(u)} />
+                {canResetPasswords && (
+                  <SmallButton
+                    label={resettingUsers[u.username] ? "Resetting..." : "Reset Password"}
+                    icon="key-outline"
+                    onPress={() => confirmResetPasswordForUser(u)}
+                    disabled={!resetPasswordConfigured || resettingUsers[u.username] || resettingAllPasswords}
+                  />
+                )}
                 <SmallButton label={s.editOpen ? "Close" : "Edit"} icon="create-outline" onPress={() => (s.editOpen ? patch(u.username, { editOpen: false }) : openEdit(u))} />
               </ButtonRow>
             </Card>
@@ -237,4 +371,5 @@ const styles = {
   status: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
   statusText: { fontWeight: "900", fontSize: 10, textTransform: "uppercase" },
   password: { color: "#0F172A", fontWeight: "900", fontFamily: "monospace" },
+  hint: { fontSize: 11, fontWeight: "700", marginTop: 8 },
 };

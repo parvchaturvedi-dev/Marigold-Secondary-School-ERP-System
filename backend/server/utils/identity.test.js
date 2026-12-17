@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialPassword, createPasswordHash, verifyPassword } from './identity.js';
+import {
+  createInitialPassword,
+  createPasswordHash,
+  hasUserSetPassword,
+  verifyPassword,
+} from './identity.js';
 
 test('creates high-entropy temporary passwords unrelated to usernames', () => {
   const first = createInitialPassword();
@@ -17,4 +22,12 @@ test('temporary passwords remain verifiable through the password hash', () => {
 
   assert.equal(verifyPassword(password, hash), true);
   assert.equal(verifyPassword('wrong-password', hash), false);
+});
+
+test('identity sync treats existing users without initial-password metadata as password owners', () => {
+  assert.equal(hasUserSetPassword({ profile: {} }), true);
+  assert.equal(hasUserSetPassword({ profile: { initialPassword: '' } }), true);
+  assert.equal(hasUserSetPassword({ profile: { passwordChanged: true } }), true);
+  assert.equal(hasUserSetPassword({ profile: { initialPassword: 'temporary-password' } }), false);
+  assert.equal(hasUserSetPassword(null), false);
 });
