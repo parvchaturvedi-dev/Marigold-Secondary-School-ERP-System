@@ -48,10 +48,18 @@ export async function apiRequest(endpoint, options = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  } catch (error) {
+    if (/network request failed|network error|failed to fetch/i.test(error?.message || "")) {
+      throw new Error("Unable to reach the server. Check your internet connection and try again.");
+    }
+    throw error;
+  }
 
   const text = await response.text();
   const data = text

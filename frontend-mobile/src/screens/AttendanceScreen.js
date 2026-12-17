@@ -87,13 +87,32 @@ const formatClockTime = (value, timezone = ATTENDANCE_TIMEZONE) => {
 };
 const normalize = (value = "") => String(value || "").trim();
 const isPresentStatus = (status) => ["present", "manual", "half-day"].includes(status);
+const toCoordinate = (value) =>
+  value === null || value === undefined || (typeof value === "string" && !value.trim())
+    ? Number.NaN
+    : Number(value);
 
 function distanceMeters(pointA = {}, pointB = {}) {
-  const lat1 = Number(pointA.latitude);
-  const lon1 = Number(pointA.longitude);
-  const lat2 = Number(pointB.latitude);
-  const lon2 = Number(pointB.longitude);
-  if ([lat1, lon1, lat2, lon2].some((value) => !Number.isFinite(value))) return Infinity;
+  const lat1 = toCoordinate(pointA.latitude);
+  const lon1 = toCoordinate(pointA.longitude);
+  const lat2 = toCoordinate(pointB.latitude);
+  const lon2 = toCoordinate(pointB.longitude);
+  if (
+    !Number.isFinite(lat1) ||
+    !Number.isFinite(lon1) ||
+    !Number.isFinite(lat2) ||
+    !Number.isFinite(lon2) ||
+    lat1 < -90 ||
+    lat1 > 90 ||
+    lat2 < -90 ||
+    lat2 > 90 ||
+    lon1 < -180 ||
+    lon1 > 180 ||
+    lon2 < -180 ||
+    lon2 > 180
+  ) {
+    return null;
+  }
 
   const radius = 6371000;
   const toRad = (degree) => (degree * Math.PI) / 180;
@@ -401,12 +420,26 @@ export default function AttendanceScreen({ role, onBack }) {
   async function checkLocation() {
     setLocationState({ checking: true, point: null, message: "" });
     try {
-      const point = await getLocation();
       const schoolPoint = {
-        latitude: settings.geofenceLatitude,
-        longitude: settings.geofenceLongitude,
+        latitude: toCoordinate(settings.geofenceLatitude),
+        longitude: toCoordinate(settings.geofenceLongitude),
       };
+      if (
+        !Number.isFinite(schoolPoint.latitude) ||
+        !Number.isFinite(schoolPoint.longitude) ||
+        schoolPoint.latitude < -90 ||
+        schoolPoint.latitude > 90 ||
+        schoolPoint.longitude < -180 ||
+        schoolPoint.longitude > 180
+      ) {
+        throw new Error("School location is not configured. Ask an admin to set the attendance geofence.");
+      }
+
+      const point = await getLocation();
       const distance = distanceMeters(point, schoolPoint);
+      if (distance === null) {
+        throw new Error("Could not get a valid GPS location. Check location services and try again.");
+      }
       const radius = Number(settings.geofenceRadiusMeters || 50);
       const inside = distance <= radius;
       setLocationState({
