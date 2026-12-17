@@ -21,7 +21,6 @@ import { getDeviceIdentity } from "../api/deviceIdentity";
 import { apiRequest } from "../api/apiClient";
 import {
   clockAttendance,
-  fetchAttendanceDirectory,
   fetchAttendanceLogs,
   fetchAttendanceOverview,
   saveAttendanceSettings,
@@ -172,16 +171,13 @@ export default function AttendanceScreen({ role, onBack }) {
       };
     }
 
-    const className = isTeacher ? teacherClass : selectedClass;
-    const [overviewPayload, logPayload, directoryPayload] = await Promise.all([
-      isStudent ? Promise.resolve(null) : fetchAttendanceOverview({ date, className }),
-      fetchAttendanceLogs({
-        date: isStudent ? undefined : date,
-        period: isStudent ? "yearly" : "monthly",
-        className: isStudent ? undefined : className,
-        entityType: isStudent ? "student" : undefined,
-      }),
-      isStudent || isTeacher ? Promise.resolve({ rows: [] }) : fetchAttendanceDirectory({ type: "student" }),
+    const [overviewPayload, logPayload] = await Promise.all([
+      isStudent
+        ? Promise.resolve(null)
+        : fetchAttendanceOverview({ date, className: isTeacher ? teacherClass : undefined }),
+      isStudent
+        ? fetchAttendanceLogs({ period: "yearly", entityType: "student" })
+        : Promise.resolve({ logs: [] }),
     ]);
 
     const roster = overviewPayload?.roster || [];
@@ -218,16 +214,11 @@ export default function AttendanceScreen({ role, onBack }) {
       overview: overviewPayload,
       logs: logPayload.logs || [],
       draft: draftState,
-      classOptions: directoryPayload?.rows?.length
-        ? Array.from(new Set(directoryPayload.rows.map((row) => row.className).filter(Boolean))).sort()
-        : null,
+      classOptions: Array.from(new Set(roster.map((row) => row.className).filter(Boolean))).sort(),
       settingsDraft: settingsDraftData,
-      defaultClass:
-        !selectedClass && !isTeacher
-          ? roster.find((student) => student.className)?.className || ''
-          : '',
+      defaultClass: !isTeacher ? roster.find((student) => student.className)?.className || "" : "",
     };
-  }, [date, isEmployee, isStudent, isTeacher, selectedClass, teacherClass]);
+  }, [date, isEmployee, isStudent, isTeacher, teacherClass]);
 
   const applyAttendanceData = useCallback((data) => {
     setOverview(data.overview);
@@ -238,7 +229,7 @@ export default function AttendanceScreen({ role, onBack }) {
       settingsDraftBaseline.current = data.settingsDraft;
       setSettingsDraft(data.settingsDraft);
     }
-    if (data.defaultClass) setSelectedClass(data.defaultClass);
+    if (data.defaultClass) setSelectedClass((current) => current || data.defaultClass);
   }, []);
 
   const load = useCallback(async () => {
