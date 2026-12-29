@@ -50,11 +50,31 @@ export const encryptFaceDescriptor = (descriptor) => {
   return { ciphertext, iv, authTag: cipher.getAuthTag() };
 };
 
+const asBuffer = (value, fieldName) => {
+  if (Buffer.isBuffer(value)) return value;
+  if (value instanceof Uint8Array) {
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  }
+  // PostgreSQL's legacy JSONB adapter restores BSON binary fields as Binary
+  // instances when a lean query reads the saved document.
+  if (value?._bsontype === 'Binary' && Buffer.isBuffer(value.buffer)) {
+    return value.buffer.subarray(0, value.position);
+  }
+  if (value?.type === 'Buffer' && Array.isArray(value.data)) return Buffer.from(value.data);
+  throw new TypeError(`Stored face template ${fieldName} is not binary data.`);
+};
+
 export const decryptFaceDescriptor = ({ ciphertext, iv, authTag }) => {
-  const decipher = createDecipheriv('aes-256-gcm', getEncryptionKey(), iv);
-  decipher.setAuthTag(authTag);
+  const encryptedBytes = asBuffer(ciphertext, 'ciphertext');
+  const initializationVector = asBuffer(iv, 'initialization vector');
+  const authenticationTag = asBuffer(authTag, 'authentication tag');
+  if (initializationVector.length !== 12 || authenticationTag.length !== 16) {
+    throw new Error('Stored face template encryption metadata is invalid.');
+  }
+  const decipher = createDecipheriv('aes-256-gcm', getEncryptionKey(), initializationVector);
+  decipher.setAuthTag(authenticationTag);
   const plaintext = Buffer.concat([
-    decipher.update(ciphertext),
+    decipher.update(encryptedBytes),
     decipher.final(),
   ]).toString('utf8');
   const descriptor = normalizeFaceDescriptor(JSON.parse(plaintext));

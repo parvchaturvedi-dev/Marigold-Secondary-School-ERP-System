@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import test from 'node:test';
+import mongoose from 'mongoose';
 import {
   createAttendanceChallengeToken,
   decryptFaceDescriptor,
@@ -28,6 +29,20 @@ test('face templates encrypt and decrypt with the configured key', async () => {
     const encrypted = encryptFaceDescriptor(descriptor);
     assert.notDeepEqual(encrypted.ciphertext, Buffer.from(JSON.stringify(descriptor)));
     assert.deepEqual(decryptFaceDescriptor(encrypted), descriptor);
+  });
+});
+
+test('face templates decrypt after PostgreSQL legacy JSONB BSON binary round trip', async () => {
+  await withEncryptionKey(() => {
+    const descriptor = Array.from({ length: 128 }, (_, index) => index / 512);
+    const encrypted = encryptFaceDescriptor(descriptor);
+    const { EJSON, Binary } = mongoose.mongo.BSON;
+    const roundTripped = EJSON.parse(EJSON.stringify({
+      ciphertext: new Binary(encrypted.ciphertext),
+      iv: new Binary(encrypted.iv),
+      authTag: new Binary(encrypted.authTag),
+    }, { relaxed: false }), { relaxed: false });
+    assert.deepEqual(decryptFaceDescriptor(roundTripped), descriptor);
   });
 });
 
