@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from './api';
 
 const moduleStateEventName = (namespace) => `mgps-erp-module-state:${namespace}`;
@@ -9,6 +9,7 @@ const stateCache = new Map();
 const pendingLoads = new Map();
 const cacheVersions = new Map();
 const stateRevisions = new Map();
+const writeQueues = new Map();
 
 const getCacheKey = (namespace) => {
   let scope = 'anonymous';
@@ -53,6 +54,7 @@ if (typeof window !== 'undefined') {
 
 export const useMongoState = (namespace, initialValue) => {
   const [value, setValue] = useState(initialValue);
+  const valueRef = useRef(initialValue);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -67,6 +69,7 @@ export const useMongoState = (namespace, initialValue) => {
 
       if (cached && cached.expiresAt > Date.now()) {
         if (isMounted && cached.value !== null && cached.value !== undefined) {
+          valueRef.current = cached.value;
           setValue(cached.value);
         }
         if (isMounted) setIsLoading(false);
@@ -99,6 +102,7 @@ export const useMongoState = (namespace, initialValue) => {
 
         if (cacheKey && cacheIsCurrent) storeCachedValue(cacheKey, nextValue);
         if (isMounted && cacheIsCurrent && nextValue !== null && nextValue !== undefined) {
+          valueRef.current = nextValue;
           setValue(nextValue);
         }
       } catch (loadError) {
@@ -124,8 +128,8 @@ export const useMongoState = (namespace, initialValue) => {
       if (cacheKey) {
         bumpCacheVersion(cacheKey);
         storeCachedValue(cacheKey, event.detail);
-        if (event.detail?.__moduleStateInvalidation !== true) stateRevisions.delete(cacheKey);
       }
+      valueRef.current = event.detail;
       setValue(event.detail);
     };
 
@@ -153,26 +157,29 @@ export const useMongoState = (namespace, initialValue) => {
 
   const persistValue = useCallback(
     (updater) => {
-      setValue((currentValue) => {
-        const nextValue =
-          typeof updater === 'function' ? updater(currentValue) : updater;
+      const nextValue = typeof updater === 'function' ? updater(valueRef.current) : updater;
+      valueRef.current = nextValue;
+      setValue(nextValue);
 
-        const cacheKey = getCacheKey(namespace);
-        if (cacheKey) {
-          bumpCacheVersion(cacheKey);
-          storeCachedValue(cacheKey, nextValue);
-        }
+      const cacheKey = getCacheKey(namespace);
+      if (cacheKey) {
+        bumpCacheVersion(cacheKey);
+        storeCachedValue(cacheKey, nextValue);
+      }
 
+      const previousWrite = cacheKey ? writeQueues.get(cacheKey) : null;
+      const save = async () => {
         const expectedUpdatedAt = cacheKey ? stateRevisions.get(cacheKey) : null;
-        apiFetch(`/module-state/${encodeURIComponent(namespace)}`, {
+        const payload = await apiFetch(`/module-state/${encodeURIComponent(namespace)}`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({ value: nextValue, expectedUpdatedAt }),
-        }).then((payload) => {
-          if (cacheKey) stateRevisions.set(cacheKey, payload?.updatedAt || null);
-        }).catch((saveError) => {
+        });
+        if (cacheKey) stateRevisions.set(cacheKey, payload?.updatedAt || null);
+      };
+      const queuedWrite = (previousWrite || Promise.resolve()).catch(() => {}).then(save).catch((saveError) => {
           setError(saveError.message);
           if (cacheKey) {
             stateRevisions.delete(cacheKey);
@@ -184,6 +191,7 @@ export const useMongoState = (namespace, initialValue) => {
             detail: { __moduleStateInvalidation: true },
           }));
           if (saveError.response?.status === 409 && saveError.response?.data?.value !== undefined) {
+            valueRef.current = saveError.response.data.value;
             setValue(saveError.response.data.value);
             if (cacheKey) {
               stateRevisions.set(cacheKey, saveError.response.data.updatedAt || null);
@@ -194,16 +202,16 @@ export const useMongoState = (namespace, initialValue) => {
             }));
             setError('Data changed in another session. Latest version loaded; please apply your change again.');
           }
+        }).finally(() => {
+          if (cacheKey && writeQueues.get(cacheKey) === queuedWrite) writeQueues.delete(cacheKey);
         });
+      if (cacheKey) writeQueues.set(cacheKey, queuedWrite);
 
-        window.dispatchEvent(
-          new CustomEvent(moduleStateEventName(namespace), {
-            detail: nextValue,
-          })
-        );
-
-        return nextValue;
-      });
+      window.dispatchEvent(
+        new CustomEvent(moduleStateEventName(namespace), {
+          detail: nextValue,
+        })
+      );
     },
     [namespace]
   );

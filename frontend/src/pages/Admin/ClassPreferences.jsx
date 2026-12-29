@@ -3,15 +3,21 @@ import { Settings, PlusCircle, ArrowUp, ArrowDown, Trash2 } from 'lucide-react';
 import { useMongoState } from '../../components/common/mongoState';
 
 import { getClassName } from '../../components/common/masterData';
+import { useMasterData } from '../../components/common/masterData';
 
 const ClassPreferences = () => {
   // Master Classes with explicit ordering sequence
   const [orderedClasses, setOrderedClasses] = useMongoState('admin-class-preferences', []);
   const [managedClasses, setManagedClasses] = useMongoState('admin-class-management-classes', []);
+  const masterData = useMasterData();
 
   const [newClassName, setNewClassName] = useState('');
   const preferenceNames = new Set((Array.isArray(orderedClasses) ? orderedClasses : []).map((item) => getClassName(item).trim().toLowerCase()).filter(Boolean));
-  const classesMissingFromPreferences = (Array.isArray(managedClasses) ? managedClasses : [])
+  const allConfiguredClasses = [...new Map([
+    ...(Array.isArray(managedClasses) ? managedClasses : []),
+    ...(Array.isArray(masterData.classes) ? masterData.classes : []),
+  ].map((item) => [getClassName(item).trim().toLowerCase(), item]).filter(([name]) => name)).values()];
+  const classesMissingFromPreferences = allConfiguredClasses
     .filter((item) => getClassName(item) && !preferenceNames.has(getClassName(item).trim().toLowerCase()));
   const visibleClasses = [
     ...(Array.isArray(orderedClasses) ? orderedClasses : []),

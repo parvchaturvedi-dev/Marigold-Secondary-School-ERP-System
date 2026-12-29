@@ -52,6 +52,7 @@ router.get('/:namespace', ensureMongo, guardSensitiveRead, async (request, respo
       record?.value ?? null,
       request.auth
     ),
+    updatedAt: record?.updatedAt ?? null,
   });
 });
 
