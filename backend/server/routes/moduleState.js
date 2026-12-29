@@ -64,11 +64,46 @@ router.put('/:namespace', ensureMongo, requireRole('admin', 'clerk'), async (req
     return;
   }
 
-  const record = await ModuleState.findOneAndUpdate(
-    { namespace: request.params.namespace },
-    { value: request.body.value ?? null },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
-  );
+  const namespace = request.params.namespace;
+  const expectedUpdatedAt = request.body?.expectedUpdatedAt;
+  let record;
+  if (expectedUpdatedAt) {
+    record = await ModuleState.findOneAndUpdate(
+      { namespace, updatedAt: new Date(expectedUpdatedAt) },
+      { value: request.body.value ?? null },
+      { new: true }
+    );
+    if (!record) {
+      const latest = await ModuleState.findOne({ namespace }).lean();
+      response.status(409).json({
+        message: 'This data changed in another session. The latest version has been loaded; please retry your change.',
+        value: latest?.value ?? null,
+        updatedAt: latest?.updatedAt ?? null,
+      });
+      return;
+    }
+  } else if (request.body?.expectedUpdatedAt === null) {
+    const latest = await ModuleState.findOne({ namespace }).lean();
+    if (latest) {
+      response.status(409).json({
+        message: 'This data changed in another session. The latest version has been loaded; please retry your change.',
+        value: latest.value ?? null,
+        updatedAt: latest.updatedAt ?? null,
+      });
+      return;
+    }
+    record = await ModuleState.findOneAndUpdate(
+      { namespace },
+      { value: request.body.value ?? null },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+  } else {
+    record = await ModuleState.findOneAndUpdate(
+      { namespace },
+      { value: request.body.value ?? null },
+      { upsert: true, new: true, setDefaultsOnInsert: true }
+    );
+  }
 
   if (IDENTITY_SOURCE_NAMESPACES.has(request.params.namespace)) {
     await syncIdentityUsersFromState();
@@ -87,7 +122,7 @@ router.put('/:namespace', ensureMongo, requireRole('admin', 'clerk'), async (req
       ['admin', 'clerk', 'teacher', 'student'].map(realtimeRoleRoom)
     );
   }
-  response.json({ value: record.value });
+  response.json({ value: record.value, updatedAt: record.updatedAt ?? null });
 });
 
 export default router;

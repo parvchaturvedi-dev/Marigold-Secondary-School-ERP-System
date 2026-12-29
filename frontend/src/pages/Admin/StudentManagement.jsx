@@ -21,6 +21,7 @@ import {
 import { assignClasswiseAlphabeticalRollNumbers } from '../../utils/studentRollNumbers';
 
 const normalizeCell = (value) => String(value || '').trim();
+const normalizeLookup = (value) => normalizeCell(value).toLocaleLowerCase();
 const normalizeDateCell = (value) => {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {
     return value.toISOString().slice(0, 10);
@@ -316,6 +317,8 @@ const StudentManagement = ({ setActivePage }) => {
       const updates = new Map();
       const skippedRows = [];
       const duplicateRows = [];
+      const invalidClassRows = [];
+      const invalidSectionRows = [];
       const alumniRows = [];
       const unchangedRows = [];
       const alumniIds = new Set(
@@ -329,6 +332,19 @@ const StudentManagement = ({ setActivePage }) => {
           student,
         ])
       );
+      const validClassNames = new Set([
+        ...classNames,
+        ...(Array.isArray(classCards) ? classCards : []).map((item) => item?.name),
+        ...(Array.isArray(managedClasses) ? managedClasses : []).map((item) => item?.name),
+      ].map(normalizeLookup).filter(Boolean));
+      const sectionsByClass = new Map();
+      (Array.isArray(studentsDb) ? studentsDb : []).forEach((student) => {
+        const className = normalizeLookup(student.class || student.className || student.rawProfile?.targetClass);
+        const section = normalizeLookup(student.section || student.rawProfile?.section);
+        if (!className || !section) return;
+        if (!sectionsByClass.has(className)) sectionsByClass.set(className, new Set());
+        sectionsByClass.get(className).add(section);
+      });
 
       rows.forEach((row, index) => {
         const admissionNumber = normalizeCell(row.admissionNumber || row['Admission Number']).toUpperCase();
@@ -365,6 +381,17 @@ const StudentManagement = ({ setActivePage }) => {
             skippedRows.push(index + 2);
             return;
           }
+          const normalizedClass = normalizeLookup(student.class);
+          if (!validClassNames.has(normalizedClass)) {
+            invalidClassRows.push({ row: index + 2, value: student.class });
+            return;
+          }
+          const section = normalizeCell(student.section);
+          const knownSections = sectionsByClass.get(normalizedClass);
+          if (section && knownSections && !knownSections.has(normalizeLookup(section))) {
+            invalidSectionRows.push({ row: index + 2, className: student.class, value: section });
+            return;
+          }
           additions.set(admissionNumber, student);
         }
       });
@@ -391,6 +418,10 @@ const StudentManagement = ({ setActivePage }) => {
           duplicateRows.length ? `\nSkipped rows (duplicate admission number in file): ${duplicateRows.join(', ')}` : ''
         }${
           alumniRows.length ? `\nSkipped rows (admission number held in alumni/pending dues): ${alumniRows.join(', ')}` : ''
+        }${
+          invalidClassRows.length ? `\nSkipped rows (class does not exist; use a class already configured): ${invalidClassRows.map((item) => `${item.row} (${item.value})`).join(', ')}` : ''
+        }${
+          invalidSectionRows.length ? `\nSkipped rows (section does not exist for that class): ${invalidSectionRows.map((item) => `${item.row} (${item.className}-${item.value})`).join(', ')}` : ''
         }\n\nTIP: to fill a field (e.g. Aadhaar) for students already added, upload a sheet with just the Admission Number column + the column(s) you want to set — everything else stays untouched.`
       );
     } catch (error) {

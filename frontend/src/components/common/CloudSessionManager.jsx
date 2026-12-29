@@ -38,6 +38,9 @@ const CloudSessionManager = ({
   const [selectedArchive, setSelectedArchive] = useState(null);
   const [selectedTable, setSelectedTable] = useState('');
   const [tableRows, setTableRows] = useState([]);
+  const [currentTables, setCurrentTables] = useState(null);
+  const [currentSnapshot, setCurrentSnapshot] = useState(null);
+  const [viewingCurrent, setViewingCurrent] = useState(false);
   const [tableOffset, setTableOffset] = useState(0);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -75,6 +78,7 @@ const CloudSessionManager = ({
   }, [canRevertRollover]);
 
   const openArchive = async (archiveId) => {
+    setViewingCurrent(false);
     setSelectedArchiveId(archiveId);
     setSelectedArchive(null);
     setSelectedTable('');
@@ -95,7 +99,40 @@ const CloudSessionManager = ({
     }
   };
 
+  const openCurrentSession = async () => {
+    setSelectedArchiveId('');
+    setSelectedArchive(null);
+    setSelectedTable('');
+    setTableRows([]);
+    setTableOffset(0);
+    setViewingCurrent(true);
+    setBusy(true);
+    setError('');
+    try {
+      const result = await apiFetch('/desktop-sessions/current-snapshot');
+      const tables = Object.entries(result.snapshot?.tables || {}).map(([name, rows]) => ({
+        name,
+        rowCount: Array.isArray(rows) ? rows.length : 0,
+      }));
+      setCurrentTables(tables);
+      setCurrentSnapshot(result.snapshot?.tables || {});
+      setSelectedTable(tables[0]?.name || '');
+      setTableRows((result.snapshot?.tables?.[tables[0]?.name] || []).slice(0, 25));
+    } catch (loadError) {
+      setError(loadError.message || 'Unable to load current session records.');
+      setCurrentTables(null);
+      setCurrentSnapshot(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
+    if (viewingCurrent) {
+      const rows = currentSnapshot?.[selectedTable] || [];
+      setTableRows(rows.slice(tableOffset, tableOffset + 25).map((row) => row));
+      return undefined;
+    }
     if (!selectedArchiveId || !selectedTable) return;
     let active = true;
     setBusy(true);
@@ -115,7 +152,7 @@ const CloudSessionManager = ({
     return () => {
       active = false;
     };
-  }, [selectedArchiveId, selectedTable, tableOffset]);
+  }, [selectedArchiveId, selectedTable, tableOffset, viewingCurrent, currentSnapshot]);
 
   const prepareRollover = async () => {
     setBusy(true);
@@ -271,7 +308,7 @@ const CloudSessionManager = ({
   };
 
   const currentTableRowCount =
-    selectedArchive?.tables?.find((table) => table.name === selectedTable)?.rowCount || 0;
+    (viewingCurrent ? currentTables : selectedArchive?.tables)?.find((table) => table.name === selectedTable)?.rowCount || 0;
 
   return (
     <section className="glass-card space-y-5 rounded-3xl p-5 text-slate-900">
@@ -515,17 +552,18 @@ const CloudSessionManager = ({
         </div>
       )}
 
-      {archives.length > 0 && (
+      <>
         <div className="space-y-3 rounded-2xl border border-slate-200 bg-white/70 p-4">
           <div className="flex flex-wrap items-end gap-2">
             <label className="min-w-60 flex-1 space-y-1 text-xs font-bold">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Past sessions</span>
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Session records</span>
               <select
-                value={selectedArchiveId}
-                onChange={(event) => openArchive(event.target.value)}
+                value={viewingCurrent ? '__current__' : selectedArchiveId}
+                onChange={(event) => event.target.value === '__current__' ? openCurrentSession() : openArchive(event.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
               >
-                <option value="">Select a past session archive</option>
+                <option value="">Select a session</option>
+                <option value="__current__">{currentSession} · Current session</option>
                 {archives.map((archive) => (
                   <option key={archive.id} value={archive.id}>
                     {archive.source_session} → {archive.target_session} · {new Date(archive.created_at).toLocaleString()} · {formatBytes(archive.compressed_bytes)}
@@ -545,12 +583,12 @@ const CloudSessionManager = ({
             )}
           </div>
 
-          {selectedArchive && (
+          {viewingCurrent && currentTables && <p className="text-xs font-semibold text-slate-600">Live {currentSession} records · read-only snapshot</p>}
+          {(selectedArchive || (viewingCurrent && currentTables)) && (
             <>
-              <p className="text-xs font-semibold text-slate-600">
-                {selectedArchive.archive.record_count} records · archived by {selectedArchive.archive.created_by}
-                · SHA-256 verified
-              </p>
+              {selectedArchive ? <p className="text-xs font-semibold text-slate-600">
+                {selectedArchive.archive.record_count} records · archived by {selectedArchive.archive.created_by} · SHA-256 verified
+              </p> : null}
               <div className="flex flex-wrap items-end gap-3">
                 <label className="min-w-60 flex-1 space-y-1 text-xs font-bold">
                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Archived table</span>
@@ -562,7 +600,7 @@ const CloudSessionManager = ({
                     }}
                     className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2"
                   >
-                    {selectedArchive.tables.map((table) => (
+                    {(viewingCurrent ? currentTables : selectedArchive.tables).map((table) => (
                       <option key={table.name} value={table.name}>
                         {table.name} ({table.rowCount})
                       </option>
@@ -603,11 +641,11 @@ const CloudSessionManager = ({
             </>
           )}
         </div>
-      )}
 
-      {!archives.length && (
+      {!archives.length && !viewingCurrent && (
         <p className="text-xs font-semibold text-slate-500">No archived sessions yet.</p>
       )}
+      </>
       {feedback && <p className="text-xs font-bold text-emerald-700" role="status">{feedback}</p>}
       {error && <p className="text-xs font-bold text-rose-700" role="alert">{error}</p>}
     </section>

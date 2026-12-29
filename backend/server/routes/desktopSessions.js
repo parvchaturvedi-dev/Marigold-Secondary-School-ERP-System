@@ -457,7 +457,7 @@ router.get('/archives/:id', requireRole('admin', 'clerk'), async (request, respo
   }
 });
 
-router.get('/current-snapshot', requireRole('clerk'), desktopOnly, async (_request, response, next) => {
+router.get('/current-snapshot', requireRole('admin', 'clerk'), async (_request, response, next) => {
   try {
     const sessionName = await currentSession(getPostgresPool());
     response.json(await makeSnapshot(getPostgresPool(), sessionName));

@@ -2,12 +2,21 @@ import React, { useState } from 'react';
 import { Settings, PlusCircle, ArrowUp, ArrowDown, Trash2 } from 'lucide-react';
 import { useMongoState } from '../../components/common/mongoState';
 
+import { getClassName } from '../../components/common/masterData';
+
 const ClassPreferences = () => {
   // Master Classes with explicit ordering sequence
   const [orderedClasses, setOrderedClasses] = useMongoState('admin-class-preferences', []);
   const [managedClasses, setManagedClasses] = useMongoState('admin-class-management-classes', []);
 
   const [newClassName, setNewClassName] = useState('');
+  const preferenceNames = new Set((Array.isArray(orderedClasses) ? orderedClasses : []).map((item) => getClassName(item).trim().toLowerCase()).filter(Boolean));
+  const classesMissingFromPreferences = (Array.isArray(managedClasses) ? managedClasses : [])
+    .filter((item) => getClassName(item) && !preferenceNames.has(getClassName(item).trim().toLowerCase()));
+  const visibleClasses = [
+    ...(Array.isArray(orderedClasses) ? orderedClasses : []),
+    ...classesMissingFromPreferences.map((item) => ({ id: item.id || `managed-${getClassName(item)}`, name: getClassName(item) })),
+  ];
 
   // Add Class to Preference Pool
   const handleAddClass = (e) => {
@@ -54,8 +63,8 @@ const ClassPreferences = () => {
   // Remove Class from Preferences
   const handleRemoveClass = (id) => {
     if (window.confirm('Remove this class from preference sequence?')) {
-      const removedClass = orderedClasses.find((c) => c.id === id);
-      setOrderedClasses(orderedClasses.filter((c) => c.id !== id));
+      const removedClass = visibleClasses.find((c) => c.id === id);
+      setOrderedClasses((Array.isArray(orderedClasses) ? orderedClasses : []).filter((c) => c.id !== id && getClassName(c).toLowerCase() !== getClassName(removedClass).toLowerCase()));
       if (removedClass) {
         setManagedClasses(managedClasses.filter((c) => c.name !== removedClass.name));
       }
@@ -108,7 +117,7 @@ const ClassPreferences = () => {
           <p className="text-[11px] text-slate-500 mb-4">Top represents the lowest grade. Bottom represents the highest grade.</p>
 
           <div className="space-y-2">
-            {orderedClasses.map((cls, index) => (
+            {visibleClasses.map((cls, index) => (
               <div 
                 key={cls.id} 
                 className="flex items-center justify-between p-3 bg-white/50 border border-slate-200/70 rounded-xl"
@@ -130,7 +139,7 @@ const ClassPreferences = () => {
                   </button>
                   <button 
                     onClick={() => moveDown(index)} 
-                    disabled={index === orderedClasses.length - 1}
+                    disabled={index === visibleClasses.length - 1}
                     className="p-1.5 text-slate-900 hover:bg-white/70 rounded-lg disabled:opacity-30 transition-all"
                     title="Move Down (Higher Class)"
                   >

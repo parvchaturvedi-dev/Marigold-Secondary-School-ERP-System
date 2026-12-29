@@ -8,6 +8,7 @@ const MAX_CACHE_ENTRIES = 50;
 const stateCache = new Map();
 const pendingLoads = new Map();
 const cacheVersions = new Map();
+const stateRevisions = new Map();
 
 const getCacheKey = (namespace) => {
   let scope = 'anonymous';
@@ -80,7 +81,10 @@ export const useMongoState = (namespace, initialValue) => {
 
         if (!request) {
           request = apiFetch(`/module-state/${encodeURIComponent(namespace)}`)
-            .then((payload) => payload?.value ?? null)
+            .then((payload) => {
+              if (cacheKey) stateRevisions.set(cacheKey, payload?.updatedAt || null);
+              return payload?.value ?? null;
+            })
             .finally(() => {
               if (cacheKey && pendingLoads.get(cacheKey) === request) {
                 pendingLoads.delete(cacheKey);
@@ -120,6 +124,7 @@ export const useMongoState = (namespace, initialValue) => {
       if (cacheKey) {
         bumpCacheVersion(cacheKey);
         storeCachedValue(cacheKey, event.detail);
+        if (event.detail?.__moduleStateInvalidation !== true) stateRevisions.delete(cacheKey);
       }
       setValue(event.detail);
     };
@@ -127,6 +132,7 @@ export const useMongoState = (namespace, initialValue) => {
     const handleRealtimeReconnect = () => {
       const cacheKey = getCacheKey(namespace);
       if (cacheKey) {
+            stateRevisions.delete(cacheKey);
         bumpCacheVersion(cacheKey);
         stateCache.delete(cacheKey);
         pendingLoads.delete(cacheKey);
@@ -157,13 +163,38 @@ export const useMongoState = (namespace, initialValue) => {
           storeCachedValue(cacheKey, nextValue);
         }
 
+        const expectedUpdatedAt = cacheKey ? stateRevisions.get(cacheKey) : null;
         apiFetch(`/module-state/${encodeURIComponent(namespace)}`, {
           method: 'PUT',
           headers: {
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ value: nextValue }),
-        }).catch((saveError) => setError(saveError.message));
+          body: JSON.stringify({ value: nextValue, expectedUpdatedAt }),
+        }).then((payload) => {
+          if (cacheKey) stateRevisions.set(cacheKey, payload?.updatedAt || null);
+        }).catch((saveError) => {
+          setError(saveError.message);
+          if (cacheKey) {
+            stateRevisions.delete(cacheKey);
+            bumpCacheVersion(cacheKey);
+            stateCache.delete(cacheKey);
+            pendingLoads.delete(cacheKey);
+          }
+          window.dispatchEvent(new CustomEvent(moduleStateEventName(namespace), {
+            detail: { __moduleStateInvalidation: true },
+          }));
+          if (saveError.response?.status === 409 && saveError.response?.data?.value !== undefined) {
+            setValue(saveError.response.data.value);
+            if (cacheKey) {
+              stateRevisions.set(cacheKey, saveError.response.data.updatedAt || null);
+              storeCachedValue(cacheKey, saveError.response.data.value);
+            }
+            window.dispatchEvent(new CustomEvent(moduleStateEventName(namespace), {
+              detail: saveError.response.data.value,
+            }));
+            setError('Data changed in another session. Latest version loaded; please apply your change again.');
+          }
+        });
 
         window.dispatchEvent(
           new CustomEvent(moduleStateEventName(namespace), {
