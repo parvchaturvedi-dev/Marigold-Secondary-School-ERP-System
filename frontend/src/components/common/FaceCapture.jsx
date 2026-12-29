@@ -4,16 +4,8 @@ import { createEyeBlinkTracker } from './eyeBlinkTracker';
 const SCAN_DURATION_MS = 25_000;
 const sleep = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 
-const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
-
-const eyeAspectRatio = (eye) => {
-  if (!Array.isArray(eye) || eye.length < 6) return 0;
-  const width = distance(eye[0], eye[3]);
-  if (!width) return 0;
-  return (distance(eye[1], eye[5]) + distance(eye[2], eye[4])) / (2 * width);
-};
-
 let modelsPromise;
+let livenessModelPromise;
 const loadFaceModels = () => {
   if (!modelsPromise) {
     const modelPath = `${import.meta.env.BASE_URL}face-models`;
@@ -33,6 +25,39 @@ const loadFaceModels = () => {
   }
   return modelsPromise;
 };
+
+const loadLivenessModel = () => {
+  if (!livenessModelPromise) {
+    livenessModelPromise = import('@mediapipe/tasks-vision').then(async ({ FaceLandmarker, FilesetResolver }) => {
+      const vision = await FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm'
+      );
+      const options = {
+        baseOptions: {
+          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+        },
+        runningMode: 'VIDEO',
+        numFaces: 1,
+        outputFaceBlendshapes: true,
+      };
+      try {
+        return await FaceLandmarker.createFromOptions(vision, {
+          ...options,
+          baseOptions: { ...options.baseOptions, delegate: 'GPU' },
+        });
+      } catch {
+        return FaceLandmarker.createFromOptions(vision, options);
+      }
+    }).catch((error) => {
+      livenessModelPromise = null;
+      throw error;
+    });
+  }
+  return livenessModelPromise;
+};
+
+const getBlendshapeScore = (result, name) =>
+  result?.faceBlendshapes?.[0]?.categories?.find((item) => item.categoryName === name)?.score;
 
 export default function FaceCapture({
   onCapture,
@@ -74,7 +99,7 @@ export default function FaceCapture({
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('Camera access requires a secure HTTPS connection and a supported browser.');
       }
-      const faceapi = await loadFaceModels();
+      const [faceapi, livenessModel] = await Promise.all([loadFaceModels(), loadLivenessModel()]);
       if (cancelledRef.current) return;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
@@ -112,12 +137,14 @@ export default function FaceCapture({
             .withFaceLandmarks()
             .withFaceDescriptor();
 
+          const livenessResult = livenessModel.detectForVideo(video, performance.now());
+
           if (result) {
               descriptors.push(Array.from(result.descriptor));
               setFaceDetected(true);
-            const leftEye = eyeAspectRatio(result.landmarks.getLeftEye());
-            const rightEye = eyeAspectRatio(result.landmarks.getRightEye());
-            const count = blinkTracker.update(leftEye, rightEye, performance.now());
+            const leftBlink = getBlendshapeScore(livenessResult, 'eyeBlinkLeft');
+            const rightBlink = getBlendshapeScore(livenessResult, 'eyeBlinkRight');
+            const count = blinkTracker.update(leftBlink, rightBlink, performance.now());
             setBlinkCount(count);
           } else {
               setFaceDetected(false);
@@ -130,7 +157,7 @@ export default function FaceCapture({
       stopCamera();
       if (cancelledRef.current) return;
       if (blinkTracker.count < 3) {
-        throw new Error(`Only ${blinkTracker.count} blink${blinkTracker.count === 1 ? '' : 's'} detected. Keep your eyes open briefly, then blink naturally at least 3 times.`);
+        throw new Error(`MediaPipe detected ${blinkTracker.count} of 3 blinks. Keep both eyes clearly visible, then close and reopen them naturally three times.`);
       }
       if (!descriptors.length) {
         throw new Error('A clear face was not detected. Keep your face centered and try again.');
@@ -183,7 +210,7 @@ export default function FaceCapture({
         {phase === 'scanning' && (
           <span className="text-indigo-700">Scan time: {secondsLeft}s</span>
         )}
-        {phase === 'loading' && <span className="text-slate-500">Loading on-device face models...</span>}
+        {phase === 'loading' && <span className="text-slate-500">Loading face and liveness models...</span>}
         {phase === 'submitting' && <span className="text-slate-500">Saving encrypted face template...</span>}
         {phase === 'complete' && <span className="text-emerald-700">Face scan complete.</span>}
       </div>
