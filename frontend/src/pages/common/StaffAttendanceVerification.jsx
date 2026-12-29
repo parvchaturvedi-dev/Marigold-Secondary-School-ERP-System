@@ -39,7 +39,7 @@ const StaffAttendanceVerification = () => {
 
   useEffect(() => {
     const authorizedToken = window.sessionStorage.getItem('mgps.staffAttendanceQrToken');
-    setScanAuthorized(Boolean(token && token === authorizedToken));
+    setScanAuthorized(Boolean(token && (token === authorizedToken || new URLSearchParams(window.location.search).get('native') === '1')));
   }, [token]);
 
   useEffect(() => {
@@ -100,6 +100,7 @@ const StaffAttendanceVerification = () => {
         body: JSON.stringify({ token, descriptor, blinkCount, ...location }),
       });
       setSuccess(result);
+      window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'staff-attendance-complete', message: result.message }));
     } catch (verifyError) {
       setError(verifyError.message || 'Face attendance verification failed.');
       throw verifyError;
@@ -155,7 +156,7 @@ const StaffAttendanceVerification = () => {
                   key={token}
                   onCapture={submitFace}
                   disabled={isVerifying || success !== null}
-                  buttonLabel={isVerifying ? 'Verifying attendance...' : 'Start 10-second verification'}
+                  buttonLabel={isVerifying ? 'Verifying attendance...' : 'Start 25-second verification'}
                 />
                 <p className="text-center text-[11px] font-semibold text-slate-500">
                   Keep your face centered and blink at least 3 times. Blink count appears below the camera.

@@ -22,6 +22,7 @@ export default function FaceRegistrationQrScanner({ visible, onClose, onComplete
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [isChecking, setIsChecking] = useState(false);
   const [isWebViewOpen, setIsWebViewOpen] = useState(false);
+  const [resultMessage, setResultMessage] = useState("");
   const [webViewLoading, setWebViewLoading] = useState(false);
   const [error, setError] = useState("");
   const scanLockRef = useRef(false);
@@ -60,20 +61,28 @@ export default function FaceRegistrationQrScanner({ visible, onClose, onComplete
 
   const handleScan = async ({ data }) => {
     if (scanLockRef.current || isChecking || challenge) return;
-    const match = String(data || "").match(/^MGPS-FACE-REGISTRATION:([\w-]{43})$/);
+    const raw = String(data || "");
+    const registrationMatch = raw.match(/^MGPS-FACE-REGISTRATION:([\w-]{43})$/);
+    let attendanceMatch = null;
+    try {
+      const scannedUrl = new URL(raw);
+      if (scannedUrl.pathname === "/staff-attendance/verify") attendanceMatch = scannedUrl.hash.slice(1).match(/^([\w-]{43})$/);
+    } catch {}
+    const match = registrationMatch || attendanceMatch;
     if (!match) {
-      setError("This QR is not a staff face-registration QR. Scan the code shown by the office.");
+      setError("This QR is not a staff face or attendance QR.");
       return;
     }
     scanLockRef.current = true;
     setIsChecking(true);
     setError("");
     try {
-      const result = await apiRequest("/public/staff-attendance/face-registration/preview", {
+      const flow = attendanceMatch ? "attendance" : "face-registration";
+      const result = await apiRequest(flow === "attendance" ? "/public/staff-attendance/preview" : "/public/staff-attendance/face-registration/preview", {
         method: "POST",
         body: JSON.stringify({ token: match[1] }),
       });
-      setChallenge({ ...result, token: match[1] });
+      setChallenge({ ...result, token: match[1], flow });
     } catch (scanError) {
       setError(scanError.message || "This face-registration QR could not be verified.");
       scanLockRef.current = false;
@@ -83,7 +92,9 @@ export default function FaceRegistrationQrScanner({ visible, onClose, onComplete
   };
 
   const faceRegistrationUrl = challenge
-    ? `${WEB_APP_ORIGIN}/staff-face-registration?autoStart=1#${encodeURIComponent(challenge.token)}`
+    ? challenge.flow === "attendance"
+      ? `${WEB_APP_ORIGIN}/staff-attendance/verify?native=1#${encodeURIComponent(challenge.token)}`
+      : `${WEB_APP_ORIGIN}/staff-face-registration?autoStart=1#${encodeURIComponent(challenge.token)}`
     : "";
   const trustedOrigin = (() => {
     try {
@@ -100,6 +111,7 @@ export default function FaceRegistrationQrScanner({ visible, onClose, onComplete
         resetScanner();
         onCompleted?.(challenge?.displayName || "");
       }
+      if (message.type === "staff-attendance-complete") setResultMessage(message.message || "Verified");
     } catch (messageError) {
       console.warn("Could not read the face-registration result:", messageError?.message || messageError);
     }
@@ -111,14 +123,14 @@ export default function FaceRegistrationQrScanner({ visible, onClose, onComplete
         <View style={{ padding: 18, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <View style={{ flex: 1, paddingRight: 12 }}>
             <Text style={{ color: "#FFFFFF", fontSize: 18, fontWeight: "900" }}>
-              {isWebViewOpen ? "Face registration" : challenge ? "Confirm staff identity" : "Scan registration QR"}
+              {isWebViewOpen ? (challenge?.flow === "attendance" ? "Staff attendance" : "Face registration") : challenge ? "Confirm staff identity" : "Scan staff QR"}
             </Text>
             <Text style={{ color: "#CBD5E1", fontSize: 12, marginTop: 4 }}>
               {isWebViewOpen
-                ? "The camera opens inside MGHUB after consent."
+                  ? "The face camera runs inside the app."
                 : challenge
                   ? "Check that the QR is for the correct staff member."
-                  : "Scan the temporary QR shown on the office screen."}
+                  : "Scan the QR shown on the office screen."}
             </Text>
           </View>
           <TouchableOpacity onPress={handleClose} accessibilityLabel="Close face registration" style={styles.closeButton}>
@@ -165,14 +177,14 @@ export default function FaceRegistrationQrScanner({ visible, onClose, onComplete
             <View style={styles.identityIcon}>
               <Ionicons name="person-circle-outline" size={42} color="#4F46E5" />
             </View>
-            <Text style={styles.eyebrow}>Face template will be registered for</Text>
+            <Text style={styles.eyebrow}>{challenge.flow === "attendance" ? "Verify attendance for" : "Staff member"}</Text>
             <Text style={styles.staffName}>{challenge.displayName}</Text>
             <Text style={styles.staffRole}>{String(challenge.role || "staff").toUpperCase()}</Text>
             <Text style={[styles.expiry, remainingSeconds <= 10 && { color: "#BE123C" }]}>
               {remainingSeconds > 0 ? `QR expires in ${remainingSeconds}s` : "QR expired. Scan a new code."}
             </Text>
             <Text style={styles.helpText}>
-              Confirm the name is yours. The next screen asks for consent before opening the camera.
+              {challenge.flow === "attendance" ? `${String(challenge.role || "staff").toUpperCase()} · ${challenge.action === "clock-out" ? "Clock out" : "Clock in"}` : "Check the staff details. Move forward to open the camera inside the app."}
             </Text>
             {error ? <Text style={styles.errorText}>{error}</Text> : null}
             <TouchableOpacity
@@ -185,8 +197,9 @@ export default function FaceRegistrationQrScanner({ visible, onClose, onComplete
               style={[styles.primaryButton, remainingSeconds < 20 && styles.disabledButton]}
             >
               <Ionicons name="scan-outline" size={19} color="#FFFFFF" />
-              <Text style={styles.primaryButtonText}>Continue to face scan</Text>
+              <Text style={styles.primaryButtonText}>Move forward</Text>
             </TouchableOpacity>
+            {resultMessage ? <Text style={styles.resultText}>{resultMessage}</Text> : null}
             <TouchableOpacity
               onPress={() => {
                 setChallenge(null);
@@ -313,4 +326,5 @@ const styles = {
   permissionCard: { margin: 20, marginTop: 50, padding: 24, alignItems: "center", backgroundColor: "#FFFFFF", borderRadius: 24 },
   webLoading: { position: "absolute", zIndex: 1, top: 0, bottom: 0, left: 0, right: 0, alignItems: "center", justifyContent: "center", backgroundColor: "#F8FAFC" },
   webError: { color: "#BE123C", padding: 12, fontSize: 12, fontWeight: "700", textAlign: "center" },
+  resultText: { color: "#047857", fontSize: 16, fontWeight: "900", textAlign: "center", marginTop: 14 },
 };

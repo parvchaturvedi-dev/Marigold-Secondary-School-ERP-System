@@ -22,6 +22,7 @@ import { clerkModules, clerkBottomTabs } from "../data/clerkModules";
 import ModuleCard from "../../../components/cards/ModuleCard";
 import OverviewCard from "../../../components/cards/OverviewCard";
 import AttendanceScreen from "../../../screens/AttendanceScreen";
+import FaceRegistrationQrScanner from "../../../screens/FaceRegistrationQrScanner";
 
 const logo = require("../../../../assets/images/logo.png");
 const width = Dimensions.get("window").width;
@@ -35,6 +36,7 @@ export default function ClerkDashboardScreen() {
   const [activeTab, setActiveTab] = useState("home");
   const [selectedParentModule, setSelectedParentModule] = useState(null);
   const [subModalOpen, setSubModalOpen] = useState(false);
+  const [faceScannerOpen, setFaceScannerOpen] = useState(false);
 
   function handleModulePress(module) {
     if (module.subItems && module.subItems.length > 0) {
@@ -100,6 +102,10 @@ export default function ClerkDashboardScreen() {
               </Text>
             </View>
 
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+            <TouchableOpacity onPress={() => setFaceScannerOpen(true)} accessibilityLabel="Scan staff face QR">
+              <Ionicons name="scan-outline" size={27} color={palette.headerInk} />
+            </TouchableOpacity>
             <TouchableOpacity onPress={() => openConnectedModule("Notifications")}>
               <View>
                 <Ionicons name="notifications-outline" size={28} color={palette.headerInk} />
@@ -125,6 +131,7 @@ export default function ClerkDashboardScreen() {
                 )}
               </View>
             </TouchableOpacity>
+            </View>
           </View>
 
           {/* Active Tab Routing */}
@@ -163,6 +170,7 @@ export default function ClerkDashboardScreen() {
         }}
         logout={logout}
       />
+      <FaceRegistrationQrScanner visible={faceScannerOpen} onClose={() => setFaceScannerOpen(false)} />
 
       {/* Sub-items Modal Popup for Desks */}
       <Modal

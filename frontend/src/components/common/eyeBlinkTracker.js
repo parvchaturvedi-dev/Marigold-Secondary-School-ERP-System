@@ -4,13 +4,13 @@ const median = (values) => {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 
-const BASELINE_FRAME_COUNT = 8;
-const MIN_OPEN_EYE_RATIO = 0.12;
-const CLOSED_EYE_RATIO = 0.68;
-const OPEN_EYE_RATIO = 0.82;
-const MIN_BLINK_DURATION_MS = 55;
-const MAX_BLINK_DURATION_MS = 900;
-const MAX_FRAME_GAP_MS = 1500;
+const BASELINE_FRAME_COUNT = 5;
+const MIN_OPEN_EYE_RATIO = 0.08;
+const CLOSED_EYE_RATIO = 0.76;
+const OPEN_EYE_RATIO = 0.72;
+const MIN_BLINK_DURATION_MS = 35;
+const MAX_BLINK_DURATION_MS = 1400;
+const MAX_FRAME_GAP_MS = 2500;
 
 export const createEyeBlinkTracker = () => {
   const leftBaselineSamples = [];
@@ -44,10 +44,10 @@ export const createEyeBlinkTracker = () => {
       }
 
       const eyesClosed =
-        leftRatio < leftOpenBaseline * CLOSED_EYE_RATIO &&
+        leftRatio < leftOpenBaseline * CLOSED_EYE_RATIO ||
         rightRatio < rightOpenBaseline * CLOSED_EYE_RATIO;
       const eyesOpen =
-        leftRatio > leftOpenBaseline * OPEN_EYE_RATIO &&
+        leftRatio > leftOpenBaseline * OPEN_EYE_RATIO ||
         rightRatio > rightOpenBaseline * OPEN_EYE_RATIO;
 
       if (eyesClosed) {

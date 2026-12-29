@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createEyeBlinkTracker } from './eyeBlinkTracker';
 
-const SCAN_DURATION_MS = 15_000;
+const SCAN_DURATION_MS = 25_000;
 const sleep = (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds));
 
 const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y);
@@ -37,7 +37,7 @@ const loadFaceModels = () => {
 export default function FaceCapture({
   onCapture,
   disabled = false,
-  buttonLabel = 'Start 15-second face scan',
+  buttonLabel = 'Start 25-second face scan',
   autoStart = false,
 }) {
   const videoRef = useRef(null);
@@ -167,6 +167,7 @@ export default function FaceCapture({
           muted
           playsInline
           className="h-full w-full object-cover"
+          style={{ transform: cameraFacing === 'user' ? 'scaleX(-1)' : 'none' }}
           aria-label="Live face scan preview"
         />
       </div>
