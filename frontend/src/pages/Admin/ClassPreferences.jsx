@@ -12,13 +12,13 @@ const ClassPreferences = () => {
   const masterData = useMasterData();
 
   const [newClassName, setNewClassName] = useState('');
-  const preferenceNames = new Set((Array.isArray(orderedClasses) ? orderedClasses : []).map((item) => getClassName(item).trim().toLowerCase()).filter(Boolean));
+  const preferenceNames = new Set((Array.isArray(orderedClasses) ? orderedClasses : []).map((item) => getClassName(item).trim()).filter(Boolean));
   const allConfiguredClasses = [...new Map([
     ...(Array.isArray(managedClasses) ? managedClasses : []),
     ...(Array.isArray(masterData.classes) ? masterData.classes : []),
-  ].map((item) => [getClassName(item).trim().toLowerCase(), item]).filter(([name]) => name)).values()];
+  ].map((item) => [getClassName(item).trim(), item]).filter(([name]) => name)).values()];
   const classesMissingFromPreferences = allConfiguredClasses
-    .filter((item) => getClassName(item) && !preferenceNames.has(getClassName(item).trim().toLowerCase()));
+    .filter((item) => getClassName(item) && !preferenceNames.has(getClassName(item).trim()));
   const visibleClasses = [
     ...(Array.isArray(orderedClasses) ? orderedClasses : []),
     ...classesMissingFromPreferences.map((item) => ({ id: item.id || `managed-${getClassName(item)}`, name: getClassName(item) })),
@@ -70,9 +70,9 @@ const ClassPreferences = () => {
   const handleRemoveClass = (id) => {
     if (window.confirm('Remove this class from preference sequence?')) {
       const removedClass = visibleClasses.find((c) => c.id === id);
-      setOrderedClasses((Array.isArray(orderedClasses) ? orderedClasses : []).filter((c) => c.id !== id && getClassName(c).toLowerCase() !== getClassName(removedClass).toLowerCase()));
+      setOrderedClasses((Array.isArray(orderedClasses) ? orderedClasses : []).filter((c) => c.id !== id && getClassName(c).trim() !== getClassName(removedClass).trim()));
       if (removedClass) {
-        setManagedClasses(managedClasses.filter((c) => c.name !== removedClass.name));
+        setManagedClasses((Array.isArray(managedClasses) ? managedClasses : []).filter((c) => getClassName(c).trim() !== getClassName(removedClass).trim()));
       }
     }
   };
