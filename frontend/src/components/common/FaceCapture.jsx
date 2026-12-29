@@ -193,14 +193,25 @@ export default function FaceCapture({
         </p>
       )}
       {phase === 'idle' && (
-        <button
-          type="button"
-          onClick={() => setCameraFacing((current) => current === 'user' ? 'environment' : 'user')}
-          disabled={disabled}
-          className="mr-2 h-10 rounded-xl border border-slate-200 px-4 text-xs font-black text-slate-700 disabled:opacity-50"
-        >
-          Use {cameraFacing === 'user' ? 'rear' : 'front'} camera
-        </button>
+        <fieldset disabled={disabled} className="space-y-2">
+          <legend className="text-xs font-black text-slate-700">Choose camera</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { value: 'user', label: 'Front camera' },
+              { value: 'environment', label: 'Rear camera' },
+            ].map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={cameraFacing === option.value}
+                onClick={() => setCameraFacing(option.value)}
+                className={`h-10 rounded-xl border px-3 text-xs font-black ${cameraFacing === option.value ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600'}`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
       )}
       <button
         type="button"
@@ -211,7 +222,7 @@ export default function FaceCapture({
         {phase === 'scanning' ? 'Scanning...' : buttonLabel}
       </button>
       <p className="text-[11px] leading-relaxed text-slate-500">
-        Camera video is processed on this device only and is never uploaded or saved. Keep one face centered, look at the camera, and blink naturally three times.
+        Camera video is processed on this device only and is never uploaded or saved. Keep one face centered, look at the camera, then close and reopen both eyes naturally three times.
       </p>
     </div>
   );

@@ -4,17 +4,19 @@ const median = (values) => {
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 
-const BASELINE_FRAME_COUNT = 5;
-const MIN_OPEN_EYE_RATIO = 0.08;
+const BASELINE_FRAME_COUNT = 8;
+const MIN_OPEN_EYE_RATIO = 0.1;
 const CLOSED_EYE_RATIO = 0.76;
-const OPEN_EYE_RATIO = 0.72;
-const MIN_BLINK_DURATION_MS = 35;
-const MAX_BLINK_DURATION_MS = 1400;
+const OPEN_EYE_RATIO = 0.8;
+const MIN_BLINK_DURATION_MS = 45;
+const MAX_BLINK_DURATION_MS = 1600;
 const MAX_FRAME_GAP_MS = 2500;
 
 export const createEyeBlinkTracker = () => {
   const leftBaselineSamples = [];
   const rightBaselineSamples = [];
+  const leftRecent = [];
+  const rightRecent = [];
   let leftOpenBaseline = null;
   let rightOpenBaseline = null;
   let closedAt = null;
@@ -29,10 +31,17 @@ export const createEyeBlinkTracker = () => {
       }
       previousFrameAt = timestamp;
 
+      leftRecent.push(leftRatio);
+      rightRecent.push(rightRatio);
+      if (leftRecent.length > 3) leftRecent.shift();
+      if (rightRecent.length > 3) rightRecent.shift();
+      const smoothLeft = median(leftRecent);
+      const smoothRight = median(rightRecent);
+
       if (leftOpenBaseline === null || rightOpenBaseline === null) {
-        if (leftRatio > MIN_OPEN_EYE_RATIO && rightRatio > MIN_OPEN_EYE_RATIO) {
-          leftBaselineSamples.push(leftRatio);
-          rightBaselineSamples.push(rightRatio);
+        if (smoothLeft > MIN_OPEN_EYE_RATIO && smoothRight > MIN_OPEN_EYE_RATIO) {
+          leftBaselineSamples.push(smoothLeft);
+          rightBaselineSamples.push(smoothRight);
           if (leftBaselineSamples.length > 12) leftBaselineSamples.shift();
           if (rightBaselineSamples.length > 12) rightBaselineSamples.shift();
           if (leftBaselineSamples.length >= BASELINE_FRAME_COUNT) {
@@ -44,11 +53,11 @@ export const createEyeBlinkTracker = () => {
       }
 
       const eyesClosed =
-        leftRatio < leftOpenBaseline * CLOSED_EYE_RATIO ||
-        rightRatio < rightOpenBaseline * CLOSED_EYE_RATIO;
+        smoothLeft < leftOpenBaseline * CLOSED_EYE_RATIO &&
+        smoothRight < rightOpenBaseline * CLOSED_EYE_RATIO;
       const eyesOpen =
-        leftRatio > leftOpenBaseline * OPEN_EYE_RATIO ||
-        rightRatio > rightOpenBaseline * OPEN_EYE_RATIO;
+        smoothLeft > leftOpenBaseline * OPEN_EYE_RATIO &&
+        smoothRight > rightOpenBaseline * OPEN_EYE_RATIO;
 
       if (eyesClosed) {
         if (closedAt === null) closedAt = timestamp;
@@ -68,8 +77,8 @@ export const createEyeBlinkTracker = () => {
       }
 
       if (eyesOpen) {
-        leftOpenBaseline = leftOpenBaseline * 0.995 + leftRatio * 0.005;
-        rightOpenBaseline = rightOpenBaseline * 0.995 + rightRatio * 0.005;
+        leftOpenBaseline = leftOpenBaseline * 0.995 + smoothLeft * 0.005;
+        rightOpenBaseline = rightOpenBaseline * 0.995 + smoothRight * 0.005;
       }
       return blinkCount;
     },
