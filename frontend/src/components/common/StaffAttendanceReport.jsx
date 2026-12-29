@@ -103,6 +103,7 @@ const StaffAttendanceReport = () => {
   const [search, setSearch] = useState('');
   const [selectedStaff, setSelectedStaff] = useState(null); // { entityId, displayName, role }
   const [registeredFaceKeys, setRegisteredFaceKeys] = useState(() => new Set());
+  const [todayAttendance, setTodayAttendance] = useState(() => new Map());
   const [faceStatusError, setFaceStatusError] = useState('');
   const [issuingFor, setIssuingFor] = useState('');
   const [issueError, setIssueError] = useState('');
@@ -148,6 +149,36 @@ const StaffAttendanceReport = () => {
         if (active) setFaceStatusError(error.message || 'Could not load face-registration status.');
       });
     return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const refreshAttendance = async () => {
+      try {
+        const result = await apiFetch(`/attendance/logs?date=${todayKey()}`);
+        if (!active) return;
+        const next = new Map();
+        for (const log of result.logs || []) {
+          const key = `${log.entityType}:${String(log.entityId || '').toUpperCase()}`;
+          const legacyStamp = log.scannedAt;
+          next.set(key, {
+            clockedIn: Boolean(log.clockInAt || (legacyStamp && log.action !== 'clock-out')),
+            clockedOut: Boolean(log.clockOutAt || (legacyStamp && log.action === 'clock-out')),
+          });
+        }
+        setTodayAttendance(next);
+      } catch {
+        // Keep the last known card state if a background refresh is unavailable.
+      }
+    };
+    refreshAttendance();
+    const timer = window.setInterval(refreshAttendance, 5000);
+    window.addEventListener('focus', refreshAttendance);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshAttendance);
+    };
   }, []);
 
   useEffect(() => {
@@ -262,6 +293,7 @@ const StaffAttendanceReport = () => {
             const entityType = person.entityType;
             const entityId = person.attendanceEntityId || person.entityId;
             const isFaceRegistered = registeredFaceKeys.has(`${entityType}:${entityId}`);
+            const attendance = todayAttendance.get(`${entityType}:${String(entityId).toUpperCase()}`) || {};
             const isIssuing = (action) => issuingFor === `${entityType}:${entityId}:${action}`;
             return (
               <article
@@ -286,23 +318,23 @@ const StaffAttendanceReport = () => {
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={!isFaceRegistered || Boolean(issuingFor)}
+                    disabled={!isFaceRegistered || attendance.clockedIn || Boolean(issuingFor)}
                     onClick={() => issueStaffQr(person, 'clock-in')}
                     title={isFaceRegistered ? 'Generate a one-time Clock In QR' : 'Register face first'}
                     className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2 text-[10px] font-black text-white disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {isIssuing('clock-in') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
-                    Clock In
+                    {attendance.clockedIn ? 'Clocked In' : 'Clock In'}
                   </button>
                   <button
                     type="button"
-                    disabled={!isFaceRegistered || Boolean(issuingFor)}
+                    disabled={!isFaceRegistered || !attendance.clockedIn || attendance.clockedOut || Boolean(issuingFor)}
                     onClick={() => issueStaffQr(person, 'clock-out')}
                     title={isFaceRegistered ? 'Generate a one-time Clock Out QR' : 'Register face first'}
                     className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-xl bg-indigo-600 px-2 text-[10px] font-black text-white disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     {isIssuing('clock-out') ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <QrCode className="h-3.5 w-3.5" />}
-                    Clock Out
+                    {attendance.clockedOut ? 'Clocked Out' : 'Clock Out'}
                   </button>
                   <button
                     type="button"

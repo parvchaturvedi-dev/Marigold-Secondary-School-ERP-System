@@ -1175,6 +1175,28 @@ router.post('/staff-challenges', requireRole('admin', 'clerk'), async (request, 
     response.status(404).json({ message: 'The selected staff profile was not found.' });
     return;
   }
+  const setting = await getSettings();
+  const attendanceDate = todayKey(setting.timezone);
+  const todayLog = await AttendanceLog.findOne({
+    entityType: person.entityType,
+    entityId: person.entityId,
+    attendanceDate,
+  }).lean();
+  const legacyStamp = todayLog?.scannedAt;
+  const clockedIn = Boolean(todayLog?.clockInAt || (legacyStamp && todayLog.action !== 'clock-out'));
+  const clockedOut = Boolean(todayLog?.clockOutAt || (legacyStamp && todayLog.action === 'clock-out'));
+  if (action === 'clock-in' && clockedIn) {
+    response.status(409).json({ message: 'This staff member has already clocked in today.' });
+    return;
+  }
+  if (action === 'clock-out' && !clockedIn) {
+    response.status(409).json({ message: 'This staff member must clock in before clocking out.' });
+    return;
+  }
+  if (action === 'clock-out' && clockedOut) {
+    response.status(409).json({ message: 'This staff member has already clocked out today.' });
+    return;
+  }
   const template = await StaffFaceTemplate.findOne({
     entityType,
     entityId: person.entityId,
